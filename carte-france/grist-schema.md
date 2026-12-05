@@ -23,6 +23,7 @@
 | `couleur_cumul` | Text | Couleur si ce dept est dans plusieurs catégories sélectionnées (optionnel, sinon couleur cumul globale du widget) |
 | `selectionnee` | Bool | `true` = catégorie active sur la carte |
 | `emoji` | Text | Optionnel. Si renseigné (ex : `🐄`), la catégorie ne colore pas le fond de carte : son emoji est affiché sous le numéro du département (si l'échelle le permet). Plusieurs catégories emoji sont séparées par un espace. |
+| `valeurs` | Text | Optionnel. Si renseigné, la catégorie est une **catégorie à valeurs** : chaque département prend la couleur de sa valeur. Une entrée par valeur, séparées par `;` ou un retour à la ligne : `valeur=couleur libellé` (libellé optionnel, couleur en nom FR ou HEX). Ex : `1=#ffffb2 Faible; 2=#fecc5c; 3=orange Moyen; 4=#f03b20; 5=#bd0026 Fort`. Une catégorie à valeurs active s'affiche **seule** (les autres catégories sont décochées). Prioritaire sur `emoji` si les deux sont renseignés. |
 
 **Couleurs nommées disponibles :** bleu, rouge, vert, jaune, orange, violet, rose, marron, gris, noir, blanc, cyan
 
@@ -45,13 +46,13 @@ Population dense  | bleu     |        | false
 |---------|-----------|-------------|
 | `dept` | Ref → Departements | Référence vers la ligne Departements |
 | `categorie` | Ref → Categories | Référence vers la ligne Categories |
-| `valeur` | Numeric | Valeur numérique (pour mode choroplèthe) |
+| `valeur` | Numeric ou Text | Valeur du département pour une **catégorie à valeurs** (doit correspondre à une valeur de la colonne `valeurs` de la catégorie, ex. `1` à `5`). Créée automatiquement par le widget au premier choix de valeur si elle n'existe pas. |
 
 **Exemple :**
 ```
-dept=63 (Puy-de-Dôme) | categorie=Élevage bovin  | valeur=1240
-dept=63 (Puy-de-Dôme) | categorie=Grande culture  | valeur=890
-dept=15 (Cantal)      | categorie=Élevage bovin   | valeur=2100
+dept=63 (Puy-de-Dôme) | categorie=Élevage bovin       |
+dept=63 (Puy-de-Dôme) | categorie=Grande culture      |
+dept=15 (Cantal)      | categorie=Niveau d'équipement | valeur=4    ← catégorie à valeurs
 ```
 
 ---
@@ -77,7 +78,12 @@ dept=15 (Cantal)      | categorie=Élevage bovin   | valeur=2100
 
 ### Mode choroplèthe
 → Sélectionner « Choroplèthe » dans la barre d'outils du widget  
-→ Le dégradé de couleur est calculé sur la colonne `valeur` de `Dept_Categories`
+→ Le dégradé de couleur est calculé sur la colonne `valeur` (optionnelle) de la table `Departements`
+
+### Catégorie à valeurs
+→ Renseigner la colonne `valeurs` de la catégorie (ou ✏️ → Valeurs dans le widget, bouton « Échelle 1–5 »)  
+→ Cocher la catégorie : les autres catégories sont décochées, elle s'affiche seule  
+→ Choisir la valeur de chaque département dans la liste déroulante du panneau Départements (`—` retire le département)
 
 ### Sauvegarder le zoom
 → Cliquer « 💾 Sauver vue » dans la barre d'outils  
