@@ -361,7 +361,7 @@
       <div class="guide-section">
         <h3>🎨 Couleurs (colonne <code>couleur</code>)</h3>
         <p><b>Catégorie emoji</b> : renseignez la colonne <code>emoji</code> (ex : 🐄). La catégorie ne colore plus le fond : son emoji s'affiche sous le numéro du département, si le zoom le permet. Un département peut ainsi cumuler une couleur et plusieurs emojis.</p>
-        <p><b>Catégorie à valeurs</b> : renseignez la colonne <code>valeurs</code>, une entrée par valeur, par exemple <code>1=#ffffb2 Faible; 2=#fecc5c; 3=orange Moyen; 4=#f03b20; 5=#bd0026 Fort</code> (ou via ✏️ → Valeurs). Chaque département prend la couleur de sa valeur (colonne <code>valeur</code> des affiliations, choisie dans la liste des départements). Une catégorie à valeurs s'affiche <b>seule</b> : la cocher décoche les autres catégories.</p>
+        <p><b>Catégorie à valeurs</b> : renseignez la colonne <code>valeurs</code>, une entrée par valeur, par exemple <code>1=#ffffb2 Faible; 2=#fecc5c; 3=orange Moyen; 4=#f03b20; 5=#bd0026 Fort</code> (ou via ✏️ → Valeurs). Chaque département prend la couleur de sa valeur (colonne <code>valeur</code> des affiliations, choisie dans la liste des départements). Une valeur décimale prend la couleur du premier niveau supérieur ou égal (2,4 → 3) ; au-delà du dernier niveau, elle est hors échelle (gris). Une catégorie à valeurs s'affiche <b>seule</b> : la cocher décoche les autres catégories.</p>
         <p><span style="color:#e74c3c">● rouge</span> <span style="color:#2980b9">● bleu</span> <span style="color:#27ae60">● vert</span> <span style="color:#e67e22">● orange</span> <span style="color:#8e44ad">● violet</span> <span style="color:#f1c40f">● jaune</span> <span style="color:#e91e8c">● rose</span> <span style="color:#795548">● marron</span> <span style="color:#00bcd4">● cyan</span> <span style="color:#2c3e50">● noir</span><br>— ou HEX : <code>#3498db</code></p>
       </div>
       <div class="guide-section">
@@ -423,11 +423,27 @@ function parseScale(raw){
 }
 function serializeScale(scale){return scale.map(s=>`${s.value}=${s.couleur}${s.label?` ${s.label}`:``}`).join(`; `);}
 function isValCat(c){return (c.scale||[]).length>0;}
-// Entrée d'échelle d'un département pour une catégorie à valeurs : null si non affecté
+// Niveau d'échelle correspondant à une valeur :
+//  - correspondance exacte d'abord (valeurs texte ou numériques) ;
+//  - sinon, pour une valeur numérique, le premier niveau numérique supérieur ou égal :
+//    chaque niveau couvre ]niveau précédent ; niveau] (ex. 2,4 → 3 ; 0,5 → 1) ;
+//  - au-delà du dernier niveau : hors échelle (null).
+function scaleLevel(scale,raw){
+  const key=valKey(raw);if(!key)return null;
+  const exact=scale.find(s=>s.key===key);if(exact)return exact;
+  const v=Number(key);if(!Number.isFinite(v))return null;
+  let best=null;
+  for(const s of scale){const n=Number(s.key);if(Number.isFinite(n)&&n>=v&&(!best||n<Number(best.key)))best=s;}
+  return best;
+}
+// Valeur affichée (format français pour les nombres : 2,4)
+function fmtVal(raw){return typeof raw===`number`?raw.toLocaleString(`fr-FR`,{maximumFractionDigits:6}):String(raw??``);}
+// Entrée d'échelle d'un département pour une catégorie à valeurs : null si non affecté.
+// exact = la valeur saisie est exactement un niveau (sinon elle a été rattachée au niveau supérieur)
 function deptScaleEntry(d,cat){
   if(!d||!d.catIds.includes(cat._id))return null;
-  const key=valKey(d.catVals[cat._id]);
-  return{key,raw:d.catVals[cat._id],entry:cat.scale.find(s=>s.key===key)||null};
+  const raw=d.catVals[cat._id],key=valKey(raw),entry=scaleLevel(cat.scale,raw);
+  return{key:entry?entry.key:key,raw,entry,exact:!!entry&&entry.key===key};
 }
 
 // Catégories réellement affichées : une catégorie à valeurs active s'affiche seule
@@ -756,7 +772,8 @@ function makeOnEach(){
         const catText=c=>{
           if(!isValCat(c))return (isEmoCat(c)?c.emoji+' ':'')+c.nom;
           const r=deptScaleEntry(d,c);
-          return `${c.nom} : ${r.entry?r.entry.value+(r.entry.label?` (${r.entry.label})`:``):`${String(r.raw??``)||`non renseignée`} (hors échelle)`}`;
+          const lvl=r.entry?`${r.exact?``:`${fmtVal(r.raw)} → `}${r.entry.value}${r.entry.label?` (${r.entry.label})`:``}`:``;
+          return `${c.nom} : ${lvl||`${fmtVal(r.raw)||`non renseignée`} (hors échelle)`}`;
         };
         const cats=d?shownCats().filter(c=>d.catIds.includes(c._id)).map(catText).join(', '):'';
         const tip=document.getElementById('tip');
@@ -1115,8 +1132,9 @@ function renderDepts(){
         const bg=r?(r.entry?.color||UNKNOWN_VAL_COLOR):'#fff';
         return html`<select class="cval" title="${cat.nom}" style="background:${bg};color:${textOn(bg)}" onchange="setDeptValue(${js(d.code)},${js(cat._id)},this.value)">
           <option value="">—</option>
-          ${r&&!r.entry&&html`<option disabled selected>? hors échelle</option>`}
-          ${cat.scale.map(s=>html`<option value="${s.value}" ${r?.entry===s&&'selected'}>${s.value}${s.label&&` – ${s.label}`}</option>`)}
+          ${r&&!r.entry&&html`<option disabled selected>${fmtVal(r.raw)||'?'} – hors échelle</option>`}
+          ${r&&r.entry&&!r.exact&&html`<option disabled selected>${fmtVal(r.raw)} → ${r.entry.value}</option>`}
+          ${cat.scale.map(s=>html`<option value="${s.value}" ${r?.exact&&r.entry===s&&'selected'}>${s.value}${s.label&&` – ${s.label}`}</option>`)}
         </select>`;
       }
       if(isEmoCat(cat))return html`<div class="cdot emo${on&&' on'}" title="${cat.nom}" onclick="toggleDeptCat(${js(d.code)},${js(cat._id)})">${cat.emoji}</div>`;

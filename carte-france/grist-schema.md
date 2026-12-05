@@ -46,7 +46,7 @@ Population dense  | bleu     |        | false
 |---------|-----------|-------------|
 | `dept` | Ref → Departements | Référence vers la ligne Departements |
 | `categorie` | Ref → Categories | Référence vers la ligne Categories |
-| `valeur` | Numeric ou Text | Valeur du département pour une **catégorie à valeurs** (doit correspondre à une valeur de la colonne `valeurs` de la catégorie, ex. `1` à `5`). Créée automatiquement par le widget au premier choix de valeur si elle n'existe pas. |
+| `valeur` | Numeric ou Text | Valeur du département pour une **catégorie à valeurs** (doit correspondre à une valeur de la colonne `valeurs` de la catégorie, ex. `1` à `5`). Une valeur décimale prend la couleur du **premier niveau supérieur ou égal** : chaque niveau couvre ]niveau précédent ; niveau] (`2,4` → `3`, `0,5` → `1`) ; au-delà du dernier niveau, elle est hors échelle (gris). Créée automatiquement par le widget au premier choix de valeur si elle n'existe pas. |
 
 **Exemple :**
 ```
