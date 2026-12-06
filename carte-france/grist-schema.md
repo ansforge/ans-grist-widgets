@@ -84,7 +84,7 @@ Dans ce format, le widget est en **lecture seule** pour les affiliations (pastil
 1. Dans la vue, ajouter un **Custom Widget**
 2. URL : `https://<votre-compte>.github.io/map/carte-france/`
 3. Lier le widget à la table **`Categories`**
-4. Accès requis : **Lire la table**
+4. Accès requis : **Accès complet au document** (le widget lit plusieurs tables et enregistre les modifications faites depuis son interface : catégories, couleurs, valeurs, affiliations)
 
 ---
 

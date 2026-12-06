@@ -918,7 +918,8 @@ function colorChips(selectedHex){
   return NAMED_COLORS.map(({k,v})=>html`<div class="col-chip${selectedHex===v&&' sel'}" style="background:${v}" title="${k}" onclick="pickColor(${js(v)},${js(k)})"></div>`);
 }
 function pickColor(hex,name){
-  document.querySelectorAll('.col-chip').forEach(c=>c.classList.toggle('sel',c.style.background===hex||c.style.backgroundColor===hex));
+  // Comparaison par nom : le navigateur normalise style.background en rgb(...), jamais égal au code HEX
+  document.querySelectorAll('.col-chip').forEach(c=>c.classList.toggle('sel',c.title===name));
   const hx=document.getElementById('edit-hex');if(hx){hx.value=hex;}
 }
 
