@@ -213,10 +213,10 @@
 <div id="app">
   <div id="hdr">
     <h1>🗺 Carte de France</h1>
-    <div style="display:flex;gap:4px">
-      <button class="hbtn on" onclick="setMode('categorie',this)">Catégorie</button>
-      <button class="hbtn" onclick="setMode('unique',this)">Unique</button>
-      <button class="hbtn" onclick="setMode('choropleth',this)">Choroplèthe</button>
+    <div id="mode-btns" style="display:flex;gap:4px">
+      <button class="hbtn on" id="mode-categorie" onclick="setMode('categorie')" title="Couleur des départements selon les catégories cochées">Catégorie</button>
+      <button class="hbtn" id="mode-unique" onclick="setMode('unique')" title="Une seule couleur pour les départements visibles, les autres grisés">Unique</button>
+      <button class="hbtn" id="mode-choropleth" onclick="setMode('choropleth')" title="Dégradé selon la colonne valeur de la table des départements">Choroplèthe</button>
     </div>
     <div id="uc-wrap">Couleur: <input type="color" id="uc" value="#e74c3c" oninput="APP.uniqueColor=this.value;refresh()"></div>
     <div id="ch-wrap">Bas:<input type="color" id="cl2" value="#ffffb2" oninput="APP.choroLow=this.value;refresh()"> Haut:<input type="color" id="ch2" value="#d7191c" oninput="APP.choroHigh=this.value;refresh()"></div>
@@ -251,6 +251,7 @@
         <div class="sh" onclick="tog(this)">🏷 Catégories <span id="cbadge" style="font-weight:400;font-size:10px;color:#888;margin-left:4px"></span><span class="arr">▾</span></div>
         <div class="sb">
           <div id="cl"><div class="nc">Configurez les tables Grist via ⚙️</div></div>
+          <div id="cat-msg" class="cwarn" style="display:none;margin-top:4px"></div>
           <div id="add-cat-row">
             <input type="text" id="new-cat-name" placeholder="Nouvelle catégorie…" onkeydown="if(event.key==='Enter')addCat()">
             <button onclick="addCat()" title="Ajouter une catégorie">+ Ajouter</button>
@@ -925,6 +926,8 @@ function renderCats(){
   const el=document.getElementById('cl');
   document.getElementById('cbadge').textContent=APP.cats.length?`(${APP.cats.length})`:'';
   if(!APP.cats.length){setHtml(el,html`<div class="nc">Aucune catégorie dans Grist.</div>`);return;}
+  // Formulaire d'édition en cours : conservé tel quel lors d'un rafraîchissement (saisie non perdue)
+  const keep=editingCatId===null?null:[...el.querySelectorAll('.cat-edit-row')].find(n=>n.dataset.cat===String(editingCatId))||null;
   el.replaceChildren();
   // Plusieurs catégories cochées dans Grist dont une à valeurs : seule celle-ci est affichée
   const vc=activeValCat();
@@ -937,9 +940,11 @@ function renderCats(){
     const co=col(cat.couleur);
     const coD=co||'#bbb';
     if(editingCatId===cat._id){
+      if(keep){el.appendChild(keep);continue;}
       // Mode édition inline
       const div=document.createElement('div');
       div.className='cat-edit-row';
+      div.dataset.cat=String(cat._id);
       setHtml(div,html`
         <input type="text" id="edit-cat-name" value="${cat.nom}" placeholder="Nom de la catégorie">
         <div class="col-row">${colorChips(co||'')}</div>
@@ -1009,7 +1014,7 @@ function addScaleRow(value=``,color=``,label=``){
 }
 function fillDefaultScale(){
   const box=document.getElementById(`edit-scale`);if(!box)return;
-  if(box.children.length&&!confirm(`Remplacer les valeurs actuelles par une échelle 1 à 5 ?`))return;
+  // Pas de confirm() (bloqué dans l'iframe Grist) : rien n'est écrit avant « Enregistrer », « Annuler » rétablit l'échelle
   box.replaceChildren();
   for(const[v,c]of DEFAULT_SCALE)addScaleRow(v,c,``);
 }
@@ -1046,9 +1051,10 @@ async function saveCatEdit(catId){
   // Chercher le nom de la couleur correspondant au hex
   const colName=Object.entries(NAMED).find(([,v])=>v===finalColor)?.[0]||finalColor||'';
   const emoji=document.getElementById('edit-emoji').value.trim();
-  if(!name){alert('Le nom ne peut pas être vide.');return;}
+  catMsg('');
+  if(!name){catMsg('Le nom ne peut pas être vide.');return;}
   let scale;
-  try{scale=readScaleEditor();}catch(e){alert(e.message);return;}
+  try{scale=readScaleEditor();}catch(e){catMsg(e.message);return;}
   const scaleText=serializeScale(scale);
   const updates={};
   const actions=[];
@@ -1084,9 +1090,19 @@ async function saveCatEdit(catId){
   if(scaleText&&cat?.active)actions.push(...exclusivityActions(catId,true));
   actions.push(['UpdateRecord',CFG.cats,catId,updates]);
   try{await grist.docApi.applyUserActions(actions);}
-  catch(e){console.warn('saveCatEdit:',e.message);alert(`Enregistrement impossible : ${e.message}`);return;}
+  catch(e){console.warn('saveCatEdit:',e.message);catMsg(`Enregistrement impossible : ${e.message}`);return;}
   editingCatId=null;
   await fetchAllTables();
+  // Contrôle : l'échelle relue dans Grist doit être celle saisie (ex. colonne formule ou de type non texte)
+  const saved=APP.cats.find(c=>c._id===catId);
+  if(saved&&serializeScale(saved.scale)!==scaleText)
+    catMsg(`Les valeurs n'ont pas été enregistrées dans la colonne « ${APP.colScale||'valeurs'} » de ${CFG.cats} : vérifiez qu'il s'agit d'une colonne de données de type Texte (pas une formule).`);
+}
+// Message affiché sous la liste des catégories ('' = masquer) ; alert() peut être bloqué dans l'iframe Grist
+function catMsg(text){
+  const m=document.getElementById('cat-msg');if(!m)return;
+  m.textContent=text?`⚠️ ${text}`:'';
+  m.style.display=text?'block':'none';
 }
 
 async function addCat(){
@@ -1103,7 +1119,8 @@ async function addCat(){
   actions.push(['AddRecord',CFG.cats,null,fields]);
   let newId=null;
   try{const res=await grist.docApi.applyUserActions(actions);newId=res?.retValues?.[actions.length-1]??null;}
-  catch(e){console.warn('addCat:',e.message);alert(`Ajout impossible : ${e.message}`);return;}
+  catch(e){console.warn('addCat:',e.message);catMsg(`Ajout impossible : ${e.message}`);return;}
+  catMsg('');
   document.getElementById('new-cat-name').value='';
   // Ouvre directement le formulaire d'édition (couleurs, emoji, valeurs) de la nouvelle catégorie
   if(Number.isInteger(newId))editingCatId=newId;
@@ -1338,13 +1355,33 @@ async function toggleDeptCat(code,catId){
 }
 
 // ── Mode / UI ─────────────────────────────────────────────
-function setMode(m,btn){
+function setMode(m,redraw=true){
   APP.mode=m;
-  document.querySelectorAll('.hbtn[onclick^="setMode"]').forEach(b=>b.classList.remove('on'));
-  btn.classList.add('on');
+  for(const k of MODES)document.getElementById(`mode-${k}`).classList.toggle('on',k===m);
   document.getElementById('uc-wrap').classList.toggle('show',m==='unique');
   document.getElementById('ch-wrap').classList.toggle('show',m==='choropleth');
-  renderDepts();refresh();
+  if(redraw){renderDepts();refresh();}
+}
+// Modes de coloration proposés seulement s'ils ont un sens pour les données chargées :
+//  - Catégorie : au moins une catégorie ;
+//  - Unique : au moins un département grisé (sinon toute la carte serait d'une seule couleur) ;
+//  - Choroplèthe : une colonne valeur numérique renseignée dans la table des départements.
+// Un seul mode possible : les boutons sont masqués. Mode courant devenu sans objet : retour au premier mode disponible.
+const MODES=['categorie','unique','choropleth'];
+function availableModes(){
+  const depts=Object.values(APP.depts);
+  const ok={
+    categorie:APP.cats.length>0,
+    unique:depts.some(d=>!d.visible)&&depts.some(d=>d.visible),
+    choropleth:depts.some(d=>typeof d.valeur==='number'&&Number.isFinite(d.valeur)),
+  };
+  return MODES.filter(k=>ok[k]);
+}
+function updateModeButtons(){
+  const avail=availableModes();
+  for(const k of MODES)document.getElementById(`mode-${k}`).style.display=avail.includes(k)?'':'none';
+  document.getElementById('mode-btns').style.display=avail.length>1?'flex':'none';
+  if(!avail.includes(APP.mode))setMode(avail[0]||'categorie',false);
 }
 function tog(h){const b=h.nextElementSibling,a=h.querySelector('.arr');b.classList.toggle('closed');a.textContent=b.classList.contains('closed')?'▸':'▾';}
 
@@ -1501,6 +1538,7 @@ async function fetchAllTables(){
   if(missing.length){document.getElementById('cfg-banner-msg').textContent='Configuration à vérifier : '+missing.join(', ');banner.classList.add('show');}
   else banner.classList.remove('show');
 
+  updateModeButtons();
   buildRegionFilter();
   highlightRegion();
   renderCats();
