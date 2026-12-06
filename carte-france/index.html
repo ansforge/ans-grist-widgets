@@ -416,7 +416,8 @@ const NAMED_COLORS=Object.entries(NAMED).map(([k,v])=>({k,v}));
 function col(raw){
   if(!raw)return null;
   const k=String(raw).trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
-  return NAMED[COL_ALIASES[k]||k]||(/^#[0-9a-f]{3,8}$/i.test(raw)?raw:null);
+  const hex=String(raw).trim();
+  return NAMED[COL_ALIASES[k]||k]||(/^#[0-9a-f]{3,8}$/i.test(hex)?hex:null);
 }
 
 // ── Catégories emoji ──────────────────────────────────────
@@ -639,7 +640,7 @@ function showGuide(){document.getElementById('guide-modal').classList.remove('go
 function closeModal(id){document.getElementById(id).classList.add('gone');}
 
 // ── État ──────────────────────────────────────────────────
-const APP={mode:'categorie',uniqueColor:'#e74c3c',cumulColor:'#f39c12',useCumul:true,choroLow:'#ffffb2',choroHigh:'#d7191c',showCodes:false,colEmoji:null,colScale:null,colAct:null,colDcVal:null,colSrc:null,wideCols:[],wideDeptCol:null,cats:[],depts:{},dcRows:{},deptRowId:{}};
+const APP={mode:'categorie',uniqueColor:'#e74c3c',cumulColor:'#f39c12',useCumul:true,choroLow:'#ffffb2',choroHigh:'#d7191c',showCodes:false,colNom:null,colCol:null,colEmoji:null,colScale:null,colAct:null,colDcVal:null,colSrc:null,wideCols:[],wideDeptCol:null,cats:[],depts:{},dcRows:{},deptRowId:{}};
 let deptFilter='all';
 let editingCatId=null; // catégorie en cours d'édition
 
@@ -1050,9 +1051,14 @@ async function saveCatEdit(catId){
   try{scale=readScaleEditor();}catch(e){alert(e.message);return;}
   const scaleText=serializeScale(scale);
   const updates={};
-  if(name)updates.nom=name;
-  if(colName)updates.couleur=colName;
   const actions=[];
+  // Colonnes réelles de la table des catégories (nom, Nom, name… / couleur, color…), créées si absentes
+  if(APP.colNom)updates[APP.colNom]=name;
+  else{actions.push(['AddColumn',CFG.cats,'nom',{type:'Text'}]);updates.nom=name;}
+  if(colName){
+    if(APP.colCol)updates[APP.colCol]=colName;
+    else{actions.push(['AddColumn',CFG.cats,'couleur',{type:'Text'}]);updates.couleur=colName;}
+  }
   if(APP.colEmoji)updates[APP.colEmoji]=emoji;
   else if(emoji){
     // Colonne absente : on la crée à la volée dans la table des catégories
@@ -1078,7 +1084,7 @@ async function saveCatEdit(catId){
   if(scaleText&&cat?.active)actions.push(...exclusivityActions(catId,true));
   actions.push(['UpdateRecord',CFG.cats,catId,updates]);
   try{await grist.docApi.applyUserActions(actions);}
-  catch(e){console.warn('saveCatEdit:',e.message);}
+  catch(e){console.warn('saveCatEdit:',e.message);alert(`Enregistrement impossible : ${e.message}`);return;}
   editingCatId=null;
   await fetchAllTables();
 }
@@ -1086,9 +1092,21 @@ async function saveCatEdit(catId){
 async function addCat(){
   const name=document.getElementById('new-cat-name').value.trim();
   if(!name)return;
-  try{await grist.docApi.applyUserActions([['AddRecord',CFG.cats,null,{nom:name,couleur:'bleu',active:false}]]);}
-  catch(e){console.warn('addCat:',e.message);}
+  // Colonnes réelles de la table des catégories (nom/Nom/name, couleur/color, active/selectionnee…)
+  const actions=[];
+  const fields={};
+  if(APP.colNom)fields[APP.colNom]=name;
+  else{actions.push(['AddColumn',CFG.cats,'nom',{type:'Text'}]);fields.nom=name;}
+  if(APP.colCol)fields[APP.colCol]='bleu';
+  else{actions.push(['AddColumn',CFG.cats,'couleur',{type:'Text'}]);fields.couleur='bleu';}
+  if(APP.colAct)fields[APP.colAct]=false;
+  actions.push(['AddRecord',CFG.cats,null,fields]);
+  let newId=null;
+  try{const res=await grist.docApi.applyUserActions(actions);newId=res?.retValues?.[actions.length-1]??null;}
+  catch(e){console.warn('addCat:',e.message);alert(`Ajout impossible : ${e.message}`);return;}
   document.getElementById('new-cat-name').value='';
+  // Ouvre directement le formulaire d'édition (couleurs, emoji, valeurs) de la nouvelle catégorie
+  if(Number.isInteger(newId))editingCatId=newId;
   await fetchAllTables();
 }
 
@@ -1443,7 +1461,7 @@ async function fetchAllTables(){
     const colEmo=findCol(cTable,'emoji','Emoji','icone','Icone','ic_ne','Ic_ne','icon','Icon');
     const colScale=findCol(cTable,'valeurs','Valeurs','echelle','Echelle','_chelle','niveaux','Niveaux');
     const colSrc=findCol(cTable,'colonne','Colonne','column','Column','source','Source');
-    APP.colEmoji=colEmo;APP.colScale=colScale;APP.colAct=colAct;APP.colSrc=colSrc;
+    APP.colEmoji=colEmo;APP.colScale=colScale;APP.colAct=colAct;APP.colSrc=colSrc;APP.colNom=colNom;APP.colCol=colCol;
     const ids=cTable.id||[];
     for(let i=0;i<ids.length;i++){
       const rawAct=colAct?cTable[colAct][i]:false;
@@ -1452,7 +1470,7 @@ async function fetchAllTables(){
       const colonne=colSrc?String(cTable[colSrc][i]??'').trim():'';
       APP.cats.push({_id:Number(ids[i])|0,nom:colNom?String(cTable[colNom][i]||`Cat${ids[i]}`):String(ids[i]),couleur:colCol?String(cTable[colCol][i]||'bleu'):'bleu',active:(rawAct===true||rawAct===1),emoji,scale,colonne,srcCol:null});
     }
-  }else{APP.colEmoji=null;APP.colScale=null;APP.colAct=null;APP.colSrc=null;missing.push(`Catégories (${CFG.cats})`);}
+  }else{APP.colEmoji=null;APP.colScale=null;APP.colAct=null;APP.colSrc=null;APP.colNom=null;APP.colCol=null;missing.push(`Catégories (${CFG.cats})`);}
 
   // Affiliations
   APP.dcRows={};APP.wideCols=[];APP.wideDeptCol=null;
