@@ -1,3 +1,5 @@
 # Dépendances embarquées : octets identiques à la source, aucune conversion de fin de ligne.
 # Indispensable : index.html vérifie leur empreinte (attribut integrity / SRI).
 carte-france/assets/** -text
+# Exception : source du widget, texte normal (fins de ligne LF). Sa version minifiée est générée et empreinte en CI.
+carte-france/assets/carte-france.js text eol=lf

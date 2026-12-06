@@ -1,1 +1,4 @@
 node_modules/
+# Généré à la publication (tools/build.mjs, workflow pages.yml)
+carte-france/assets/carte-france.min.js
+_site/

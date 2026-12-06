@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Contrôle statique de la construction du HTML dans les scripts inline des widgets.
+// Contrôle statique de la construction du HTML dans les scripts des widgets (fichiers .js et scripts inline des .html).
 // Garantit que toute donnée insérée dans la page passe par le gabarit html`…` (échappement
 // automatique) et par setHtml() — voir tools/README.md pour les règles et leur raison d'être.
 //
-// Usage : node tools/check-html.mjs <fichier.html> [...]
+// Usage : node tools/check-html.mjs <fichier.html|fichier.js> [...]
 // Code de sortie : 0 si conforme, 1 si au moins une violation, 2 en cas d'erreur d'analyse.
 
 import { readFileSync } from 'node:fs';
@@ -166,13 +166,18 @@ export function inlineScripts(htmlText) {
   return out;
 }
 
+/** Code à contrôler d'un fichier : le fichier entier pour un .js / .mjs, ses scripts inline pour un .html. */
+export function scriptsOf(file, text) {
+  return /\.m?js$/i.test(file) ? [{ code: text, lineOffset: 0 }] : inlineScripts(text);
+}
+
 function main(files) {
-  if (!files.length) { console.error('Usage : node tools/check-html.mjs <fichier.html> [...]'); return 2; }
+  if (!files.length) { console.error('Usage : node tools/check-html.mjs <fichier.html|fichier.js> [...]'); return 2; }
   const gha = !!process.env.GITHUB_ACTIONS;
   let total = 0;
   for (const file of files) {
     const text = readFileSync(file, 'utf8');
-    for (const { code, lineOffset } of inlineScripts(text)) {
+    for (const { code, lineOffset } of scriptsOf(file, text)) {
       let issues;
       try { issues = checkSource(code, { lineOffset }); }
       catch (e) { console.error(`${file}: erreur d'analyse JavaScript : ${e.message}`); return 2; }

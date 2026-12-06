@@ -14,9 +14,18 @@ Les images de Leaflet (`images/`) ne sont pas utilisées actuellement (pas de ma
 
 `grist-plugin-api.js` reste volontairement chargé depuis `docs.getgrist.com` : il doit rester compatible avec la version de Grist qui affiche le widget.
 
+## Code du widget : `carte-france.js`
+
+Seul fichier de ce dossier à modifier à la main : c'est le code du widget (extrait de `index.html`).
+
+- **Dans le dépôt**, `index.html` charge `carte-france.js` tel quel, sans empreinte : on peut le modifier et tester directement en local.
+- **À la publication**, le workflow `.github/workflows/pages.yml` lance `npm run build` (`tools/build.mjs`) : il génère `carte-france.min.js` (terser), calcule son empreinte SHA-384 et réécrit la balise de `index.html` pour charger `carte-france.min.js` avec son attribut `integrity`. La source `carte-france.js` n'est pas publiée.
+- `carte-france.min.js` n'est jamais commité (`.gitignore`).
+- Les fonctions appelées depuis les attributs `onclick="…"` doivent rester des fonctions globales (pas de `type="module"`) : la minification conserve les noms globaux, et `tools/build.mjs` échoue si l'un d'eux venait à manquer.
+
 ## Empreintes (SRI)
 
-`index.html` vérifie l'empreinte SHA-384 de chaque fichier de ce dossier (attribut `integrity` des balises `<link>`/`<script>`, et table `ASSET_SRI` pour les GeoJSON). Un fichier dont un seul octet change est **refusé par le navigateur** : la carte ne s'affiche plus.
+`index.html` vérifie l'empreinte SHA-384 de chaque dépendance de ce dossier (pour `carte-france.min.js`, l'empreinte est ajoutée à la publication, voir ci-dessus) (attribut `integrity` des balises `<link>`/`<script>`, et table `ASSET_SRI` pour les GeoJSON). Un fichier dont un seul octet change est **refusé par le navigateur** : la carte ne s'affiche plus.
 
 - Le fichier `.gitattributes` à la racine désactive toute conversion de fin de ligne dans ce dossier : ne pas le supprimer, sinon Git modifie les octets (CRLF) et les empreintes ne correspondent plus.
 - `leaflet.js` et `leaflet.css` sont identiques à la publication officielle de Leaflet 1.9.4 (empreintes SHA-256 publiées par Leaflet : `20nQCchB…lvTlZBo=` et `p4NxAoJB…TRR9BMY=`).

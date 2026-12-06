@@ -1,0 +1,57 @@
+# Publication GitHub Pages : contrôles, minification du widget, puis déploiement.
+# Prérequis (une fois) : Settings → Pages → Build and deployment → Source : « GitHub Actions »
+# (remplace la publication automatique depuis la branche, qui servirait la source non minifiée).
+name: pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # Contrôle de l'échappement sur la source, avant toute publication
+      - run: npm run check
+      # carte-france.js → carte-france.min.js + empreinte SRI ; index.html réécrit pour la charger
+      - run: npm run build
+      - uses: actions/configure-pages@v5
+      # Même construction Jekyll que la publication depuis la branche (README.md → page d'accueil, .md → .html)
+      - uses: actions/jekyll-build-pages@v1
+        with:
+          source: ./
+          destination: ./_site
+      # Garde-fou : la page publiée charge bien la version minifiée, présente dans le site
+      - name: Vérification du site
+        run: |
+          grep -q 'src="assets/carte-france.min.js" integrity="sha384-' _site/carte-france/index.html
+          test -s _site/carte-france/assets/carte-france.min.js
+          test ! -e _site/carte-france/assets/carte-france.js
+      - uses: actions/upload-pages-artifact@v3
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

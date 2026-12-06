@@ -2,15 +2,17 @@
   "name": "ans-grist-widgets",
   "private": true,
   "type": "module",
-  "description": "Outillage de contrôle des widgets Grist (non utilisé à l'exécution des widgets)",
+  "description": "Outillage de contrôle et de publication des widgets Grist (non utilisé à l'exécution des widgets)",
   "scripts": {
-    "check:html": "node tools/check-html.mjs carte-france/index.html",
-    "test:tools": "node --test tools/check-html.test.mjs",
-    "check": "npm run test:tools && npm run check:html"
+    "check:html": "node tools/check-html.mjs carte-france/index.html carte-france/assets/carte-france.js",
+    "test:tools": "node --test tools/check-html.test.mjs tools/build.test.mjs",
+    "check": "npm run test:tools && npm run check:html",
+    "build": "node tools/build.mjs carte-france"
   },
   "devDependencies": {
     "acorn": "8.14.0",
-    "acorn-walk": "8.3.4"
+    "acorn-walk": "8.3.4",
+    "terser": "5.51.4"
   },
   "engines": {
     "node": ">=20"
