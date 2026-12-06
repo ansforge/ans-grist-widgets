@@ -461,6 +461,14 @@ function scaleLevel(scale,raw){
   for(const s of scale){const n=Number(s.key);if(Number.isFinite(n)&&n>=v&&(!best||n<Number(best.key)))best=s;}
   return best;
 }
+// Intervalle couvert par un niveau numérique (légende) : « X ≤ 1 », « 1 < X ≤ 2 »…
+// Un niveau texte est affiché tel quel.
+function levelRange(scale,s){
+  const n=Number(s.key);if(!Number.isFinite(n))return s.value;
+  let prev=null;
+  for(const o of scale){const m=Number(o.key);if(Number.isFinite(m)&&m<n&&(prev===null||m>prev))prev=m;}
+  return prev===null?`X ≤ ${fmtVal(n)}`:`${fmtVal(prev)} < X ≤ ${fmtVal(n)}`;
+}
 // Valeur affichée (format français pour les nombres : 2,4)
 function fmtVal(raw){return typeof raw===`number`?raw.toLocaleString(`fr-FR`,{maximumFractionDigits:6}):String(raw??``);}
 // Entrée d'échelle d'un département pour une catégorie à valeurs : null si non affecté.
@@ -886,7 +894,7 @@ function renderLegend(){
   if(vc){
     const counts=new Map();let unknown=0;
     for(const d of depts){const r=deptScaleEntry(d,vc);if(!r)continue;if(r.entry)counts.set(r.key,(counts.get(r.key)||0)+1);else unknown++;}
-    const rows=vc.scale.map(s=>html`<div class="lr"><div class="ld" style="background:${s.color||UNKNOWN_VAL_COLOR}"></div>${cnt(counts.get(s.key)||0)}${s.value}${s.label&&html`<span class="lv">– ${s.label}</span>`}</div>`);
+    const rows=vc.scale.map(s=>html`<div class="lr"><div class="ld" style="background:${s.color||UNKNOWN_VAL_COLOR}"></div>${cnt(counts.get(s.key)||0)}${levelRange(vc.scale,s)}${s.label&&html`<span class="lv">– ${s.label}</span>`}</div>`);
     if(unknown)rows.push(html`<div class="lr"><div class="ld" style="background:${UNKNOWN_VAL_COLOR}"></div>${cnt(unknown)}<i>Hors échelle</i></div>`);
     const hidden=APP.cats.filter(c=>c.active).length-1;
     setHtml(el,html`<div class="lt">${vc.nom}</div>${rows}${hidden>0&&html`<div class="lnote">${hidden} autre(s) catégorie(s) cochée(s) masquée(s)</div>`}`);
