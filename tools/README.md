@@ -10,7 +10,7 @@ utilisateurs, avec l'accès complet au document. Pour l'empêcher **par construc
   (sauf ce qui vient déjà de `` html`…` `` ou de `js()`) ;
 - l'insertion dans la page se fait uniquement par `setHtml(element, html`…`)`.
 
-Ce script vérifie statiquement le code JavaScript inline des pages et refuse :
+Ce script vérifie statiquement le code JavaScript des widgets (fichiers `.js` et scripts inline des pages) et refuse :
 
 | Règle | Interdit | À la place |
 |---|---|---|
@@ -31,10 +31,26 @@ passer le tableau directement, `` html`${tableau}` ``.
 
 ```bash
 npm ci            # une fois (installe acorn, l'analyseur JavaScript)
-npm run check     # tests du contrôle + vérification de carte-france/index.html
+npm run check     # tests des outils + vérification de carte-france/index.html et assets/carte-france.js
 ```
 
 En intégration continue : `.github/workflows/check-html.yml`, sur chaque pull request et sur `main`.
 Pour qu'il bloque la fusion, l'ajouter aux contrôles obligatoires de la protection de branche.
 
-Pour contrôler une nouvelle page, l'ajouter au script `check:html` de `package.json`.
+Pour contrôler une nouvelle page ou un nouveau script, l'ajouter au script `check:html` de `package.json`.
+
+## `build.mjs` — préparation de la publication
+
+Lancé par `.github/workflows/pages.yml` avant chaque publication sur GitHub Pages (`npm run build`) :
+
+1. minifie `carte-france/assets/carte-france.js` en `carte-france.min.js` (terser, noms globaux conservés) ;
+2. vérifie que chaque fonction appelée par un gestionnaire inline (`onclick="setMode(…)"`) existe encore sous son nom ;
+3. calcule l'empreinte SHA-384 du fichier minifié ;
+4. remplace dans `index.html` la balise `<script src="assets/carte-france.js">` par
+   `<script src="assets/carte-france.min.js" integrity="sha384-…">`.
+
+Il modifie `index.html` : ne le lancer en local que sur une copie, et ne pas commiter le résultat.
+Tests : `tools/build.test.mjs` (inclus dans `npm run check`).
+
+**Prérequis GitHub (une fois)** : Settings → Pages → Build and deployment → Source : **GitHub Actions**.
+Sans ce réglage, GitHub continue de publier directement la branche, avec la source non minifiée.
