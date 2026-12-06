@@ -23,6 +23,7 @@
 | `couleur_cumul` | Text | Couleur si ce dept est dans plusieurs catégories sélectionnées (optionnel, sinon couleur cumul globale du widget) |
 | `selectionnee` | Bool | `true` = catégorie active sur la carte |
 | `emoji` | Text | Optionnel. Si renseigné (ex : `🐄`), la catégorie ne colore pas le fond de carte : son emoji est affiché sous le numéro du département (si l'échelle le permet). Plusieurs catégories emoji sont séparées par un espace. |
+| `colonne` | Text | Uniquement pour le **format en colonnes** (voir Table 3 bis) : nom de la colonne de la table dédiée qui porte cette catégorie (identifiant Grist ou libellé, accents/espaces/casse ignorés). Modifiable via ✏️ → Colonne source ; créée automatiquement au premier choix si elle n'existe pas. |
 | `valeurs` | Text | Optionnel. Si renseigné, la catégorie est une **catégorie à valeurs** : chaque département prend la couleur de sa valeur. Une entrée par valeur, séparées par `;` ou un retour à la ligne : `valeur=couleur libellé` (libellé optionnel, couleur en nom FR ou HEX). Ex : `1=#ffffb2 Faible; 2=#fecc5c; 3=orange Moyen; 4=#f03b20; 5=#bd0026 Fort`. Une catégorie à valeurs active s'affiche **seule** (les autres catégories sont décochées). Prioritaire sur `emoji` si les deux sont renseignés. |
 
 **Couleurs nommées disponibles :** bleu, rouge, vert, jaune, orange, violet, rose, marron, gris, noir, blanc, cyan
@@ -54,6 +55,27 @@ dept=63 (Puy-de-Dôme) | categorie=Élevage bovin       |
 dept=63 (Puy-de-Dôme) | categorie=Grande culture      |
 dept=15 (Cantal)      | categorie=Niveau d'équipement | valeur=4    ← catégorie à valeurs
 ```
+
+---
+
+## Table 3 bis (alternative) : format en colonnes
+
+À choisir dans ⚙️ → **Format des affiliations : en colonnes**, avec la table dédiée (et, si besoin, sa colonne département). Remplace alors la table 3.
+
+| Colonne | Type Grist | Description |
+|---------|-----------|-------------|
+| `dept` | Ref → Departements, ou Text (code) | Une ligne par département. Détectée automatiquement : colonne configurée, sinon première colonne `Ref:Departements`, sinon `dept` / `departement` / `code_dept` / `code`. Un code `1` est lu `01`. |
+| *une colonne par catégorie* | Bool, Numeric, Text, Choice, ChoiceList | Rattachée à une catégorie par la colonne `colonne` de `Categories`. **Catégorie simple** : le département appartient à la catégorie si la cellule est cochée, un nombre ≠ 0, un texte non vide ou une liste non vide. **Catégorie à valeurs** : la cellule est la valeur (mêmes règles que `valeur` ci-dessus, `0` compris). |
+
+**Exemple :**
+```
+dept                 | Bovins | Caprins | Niveau_equipement
+63 (Puy-de-Dôme)     | ☑      | ☐       | 2,4    → niveau 3
+15 (Cantal)          | ☑      | ☑       | 4
+```
+avec dans `Categories` : `Élevage bovin → colonne = Bovins`, `Niveau d'équipement → colonne = Niveau_equipement`.
+
+Dans ce format, le widget est en **lecture seule** pour les affiliations (pastilles et listes de valeurs non modifiables) : la saisie se fait dans la table.
 
 ---
 

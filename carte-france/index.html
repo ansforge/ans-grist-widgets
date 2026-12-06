@@ -148,6 +148,9 @@
     .cdot:hover{transform:scale(1.3)}
     .cdot.emo{background:none!important;border:none;font-size:12px;line-height:14px;text-align:center;filter:grayscale(1);opacity:.35}
     .cdot.emo.on{filter:none;opacity:1}
+    .cdot.ro{cursor:default}
+    .cdot.ro:hover{transform:none}
+    .cval:disabled{opacity:1;cursor:default}
     .csw.emo{border:none;font-size:15px;line-height:18px;text-align:center;cursor:default}
     /* Catégories à valeurs */
     .cvb{font-size:9px;color:#1a3a5c;background:#e3ecf7;border-radius:3px;padding:1px 4px;flex-shrink:0}
@@ -302,9 +305,29 @@
         </div>
         <div class="cfg-group">
           <label>Table des Catégories</label>
-          <small>Colonnes : nom, couleur, active (ou selection), et optionnel : emoji</small>
+          <small>Colonnes : nom, couleur, active (ou selection), et optionnel : emoji, valeurs, colonne</small>
           <select id="cfg-cats"></select>
         </div>
+        <div class="cfg-group">
+          <label>Format des affiliations (département ↔ catégorie)</label>
+          <select id="cfg-format" onchange="onCfgFormatChange()">
+            <option value="rows">Lignes : une ligne par département et par catégorie (table Affiliations)</option>
+            <option value="cols">Colonnes : une ligne par département, une colonne par catégorie (lecture seule)</option>
+          </select>
+        </div>
+        <div id="cfg-wide" style="display:none">
+          <div class="cfg-group">
+            <label>Table des données en colonnes</label>
+            <small>Une ligne par département ; chaque catégorie indique sa colonne source dans sa colonne « colonne »</small>
+            <select id="cfg-wide-table" onchange="onCfgWideChange()"></select>
+          </div>
+          <div class="cfg-group">
+            <label>Colonne "département" dans cette table</label>
+            <small>Référence vers la table des départements, ou code du département (35, 2A, 971…). Vide : détectée automatiquement</small>
+            <select id="cfg-wide-dept"></select>
+          </div>
+        </div>
+        <div id="cfg-rows">
         <div class="cfg-group">
           <label>Table des Affiliations (liaison dept ↔ catégorie)</label>
           <small>Laisser vide : le widget la remplit automatiquement</small>
@@ -324,6 +347,7 @@
             <small>Optionnel : sinon détectée automatiquement (valeur, niveau, note), ou créée au premier besoin</small>
             <select id="cfg-col-val"></select>
           </div>
+        </div>
         </div>
       </div>
     </div>
@@ -362,6 +386,7 @@
         <h3>🎨 Couleurs (colonne <code>couleur</code>)</h3>
         <p><b>Catégorie emoji</b> : renseignez la colonne <code>emoji</code> (ex : 🐄). La catégorie ne colore plus le fond : son emoji s'affiche sous le numéro du département, si le zoom le permet. Un département peut ainsi cumuler une couleur et plusieurs emojis.</p>
         <p><b>Catégorie à valeurs</b> : renseignez la colonne <code>valeurs</code>, une entrée par valeur, par exemple <code>1=#ffffb2 Faible; 2=#fecc5c; 3=orange Moyen; 4=#f03b20; 5=#bd0026 Fort</code> (ou via ✏️ → Valeurs). Chaque département prend la couleur de sa valeur (colonne <code>valeur</code> des affiliations, choisie dans la liste des départements). Une valeur décimale prend la couleur du premier niveau supérieur ou égal (2,4 → 3) ; au-delà du dernier niveau, elle est hors échelle (gris). Une catégorie à valeurs s'affiche <b>seule</b> : la cocher décoche les autres catégories.</p>
+        <p><b>Format en colonnes</b> (⚙️ → Format des affiliations) : au lieu d'une ligne par affiliation, une table dédiée avec <b>une ligne par département</b> (colonne référence vers <code>Departements</code> ou code département) et <b>une colonne par catégorie</b>. Chaque catégorie indique sa colonne source dans sa colonne <code>colonne</code> (identifiant ou libellé, ou via ✏️ → Colonne source). Catégorie simple : case cochée, nombre ≠ 0 ou texte non vide = département dans la catégorie. Catégorie à valeurs : la cellule est la valeur. Dans ce format, le widget est en <b>lecture seule</b> pour les affiliations : saisissez les données dans la table.</p>
         <p><span style="color:#e74c3c">● rouge</span> <span style="color:#2980b9">● bleu</span> <span style="color:#27ae60">● vert</span> <span style="color:#e67e22">● orange</span> <span style="color:#8e44ad">● violet</span> <span style="color:#f1c40f">● jaune</span> <span style="color:#e91e8c">● rose</span> <span style="color:#795548">● marron</span> <span style="color:#00bcd4">● cyan</span> <span style="color:#2c3e50">● noir</span><br>— ou HEX : <code>#3498db</code></p>
       </div>
       <div class="guide-section">
@@ -518,8 +543,14 @@ function applySplits(feats){
 }
 
 // ── Config ────────────────────────────────────────────────
-let CFG={depts:'Departements',cats:'Categories',dc:'Departement_categories',colDept:'dept',colCat:'categorie',colVal:''};
+// format : 'rows' = table Affiliations (une ligne par couple département/catégorie)
+//          'cols' = table dédiée en colonnes (une ligne par département, une colonne par catégorie), lecture seule
+let CFG={depts:'Departements',cats:'Categories',dc:'Departement_categories',colDept:'dept',colCat:'categorie',colVal:'',format:'rows',wide:'',colWideDept:''};
+function isColsFormat(){return CFG.format===`cols`;}
 function loadConfig(opts){
+  if(opts?.format===`rows`||opts?.format===`cols`)CFG.format=opts.format;
+  if(typeof opts?.tableWide===`string`)CFG.wide=opts.tableWide;
+  if(typeof opts?.colWideDept===`string`)CFG.colWideDept=opts.colWideDept;
   if(opts?.tableDepts)CFG.depts=opts.tableDepts;
   if(opts?.tableCats) CFG.cats=opts.tableCats;
   if(opts?.tableDc)   CFG.dc=opts.tableDc;
@@ -551,6 +582,16 @@ async function onCfgTableChange(){
     document.getElementById('cfg-cols').style.display='block';
   }else document.getElementById('cfg-cols').style.display='none';
 }
+function onCfgFormatChange(){
+  const cols=document.getElementById('cfg-format').value===`cols`;
+  document.getElementById('cfg-wide').style.display=cols?'block':'none';
+  document.getElementById('cfg-rows').style.display=cols?'none':'block';
+}
+async function onCfgWideChange(){
+  const id=document.getElementById('cfg-wide-table').value;
+  await loadTableCols(id);
+  makeOpts(document.getElementById('cfg-wide-dept'),(TABLE_COLS[id]||[]).map(c=>({id:c,label:c})),CFG.colWideDept);
+}
 async function showConfig(){
   document.getElementById('cfg-modal').classList.remove('gone');
   document.getElementById('cfg-loading').style.display='block';
@@ -564,6 +605,10 @@ async function showConfig(){
     makeOpts(document.getElementById('cfg-cats'),ALL_TABLES,CFG.cats);
     makeOpts(document.getElementById('cfg-dc'),ALL_TABLES,CFG.dc);
     if(CFG.dc){await onCfgTableChange();}
+    makeOpts(document.getElementById('cfg-wide-table'),ALL_TABLES,CFG.wide);
+    await onCfgWideChange();
+    document.getElementById('cfg-format').value=CFG.format;
+    onCfgFormatChange();
     document.getElementById('cfg-loading').style.display='none';
     document.getElementById('cfg-form').style.display='block';
   }catch(e){
@@ -573,18 +618,20 @@ async function showConfig(){
   }
 }
 async function saveConfig(){
-  const c={depts:document.getElementById('cfg-depts').value,cats:document.getElementById('cfg-cats').value,dc:document.getElementById('cfg-dc').value,colDept:document.getElementById('cfg-col-dept').value||CFG.colDept,colCat:document.getElementById('cfg-col-cat').value||CFG.colCat,colVal:document.getElementById('cfg-col-val').value};
+  const c={depts:document.getElementById('cfg-depts').value,cats:document.getElementById('cfg-cats').value,dc:document.getElementById('cfg-dc').value,colDept:document.getElementById('cfg-col-dept').value||CFG.colDept,colCat:document.getElementById('cfg-col-cat').value||CFG.colCat,colVal:document.getElementById('cfg-col-val').value,
+    format:document.getElementById('cfg-format').value,wide:document.getElementById('cfg-wide-table').value,colWideDept:document.getElementById('cfg-wide-dept').value};
   const msg=document.getElementById('cfg-msg');
   if(!c.depts||!c.cats){msg.className='err';msg.style.display='block';msg.textContent='⚠️ Sélectionnez au minimum les tables Départements et Catégories.';return;}
+  if(c.format===`cols`&&!c.wide){msg.className='err';msg.style.display='block';msg.textContent='⚠️ Format en colonnes : sélectionnez la table des données en colonnes.';return;}
   Object.assign(CFG,c);
-  try{await grist.setOptions({tableDepts:CFG.depts,tableCats:CFG.cats,tableDc:CFG.dc,colDept:CFG.colDept,colCat:CFG.colCat,colVal:CFG.colVal,showCodes:APP.showCodes});msg.className='ok';msg.style.display='block';msg.textContent='✅ Configuration sauvegardée !';setTimeout(()=>{closeModal('cfg-modal');fetchAllTables();},700);}
+  try{await grist.setOptions({tableDepts:CFG.depts,tableCats:CFG.cats,tableDc:CFG.dc,colDept:CFG.colDept,colCat:CFG.colCat,colVal:CFG.colVal,format:CFG.format,tableWide:CFG.wide,colWideDept:CFG.colWideDept,showCodes:APP.showCodes});msg.className='ok';msg.style.display='block';msg.textContent='✅ Configuration sauvegardée !';setTimeout(()=>{closeModal('cfg-modal');fetchAllTables();},700);}
   catch(e){msg.className='err';msg.style.display='block';msg.textContent='❌ Erreur : '+e.message;}
 }
 function showGuide(){document.getElementById('guide-modal').classList.remove('gone');}
 function closeModal(id){document.getElementById(id).classList.add('gone');}
 
 // ── État ──────────────────────────────────────────────────
-const APP={mode:'categorie',uniqueColor:'#e74c3c',cumulColor:'#f39c12',useCumul:true,choroLow:'#ffffb2',choroHigh:'#d7191c',showCodes:false,colEmoji:null,colScale:null,colAct:null,colDcVal:null,cats:[],depts:{},dcRows:{},deptRowId:{}};
+const APP={mode:'categorie',uniqueColor:'#e74c3c',cumulColor:'#f39c12',useCumul:true,choroLow:'#ffffb2',choroHigh:'#d7191c',showCodes:false,colEmoji:null,colScale:null,colAct:null,colDcVal:null,colSrc:null,wideCols:[],wideDeptCol:null,cats:[],depts:{},dcRows:{},deptRowId:{}};
 let deptFilter='all';
 let editingCatId=null; // catégorie en cours d'édition
 
@@ -894,6 +941,13 @@ function renderCats(){
           Emoji : <input type="text" class="col-hex" id="edit-emoji" style="width:52px;font-size:13px;font-family:inherit" value="${cat.emoji||''}" placeholder="🐄">
           <span>si renseigné, remplace la couleur</span>
         </div>
+        ${isColsFormat()&&html`<div style="display:flex;align-items:center;gap:5px;font-size:10px;color:#666">
+          Colonne source : <select id="edit-src" style="flex:1;min-width:0;font-size:11px">
+            <option value="">— aucune —</option>
+            ${cat.colonne&&!cat.srcCol&&html`<option value="${cat.colonne}" selected>${cat.colonne} (introuvable)</option>`}
+            ${APP.wideCols.filter(c=>c.id!==APP.wideDeptCol).map(c=>html`<option value="${c.id}" ${c.id===cat.srcCol&&'selected'}>${c.label}${c.label!==c.id&&` (${c.id})`}</option>`)}
+          </select>
+        </div>`}
         <div class="sv-box">
           <div class="sv-hd">Valeurs <span>si renseignées : une couleur par valeur, catégorie affichée seule</span></div>
           <div id="edit-scale"></div>
@@ -921,6 +975,7 @@ function renderCats(){
         <span class="cn" title="${cat.nom}">${cat.nom}</span>
         ${isValCat(cat)&&html`<span class="cvb" title="Catégorie à valeurs : affichée seule">${cat.scale.length} val.</span>`}
         ${!co&&!isEmoCat(cat)&&!isValCat(cat)&&html`<span style="font-size:9px;color:#e74c3c" title="Couleur non reconnue: ${cat.couleur}. Cliquez ✏️ pour corriger.">⚠️</span>`}
+        ${isColsFormat()&&!cat.srcCol&&html`<span style="font-size:9px;color:#e67e22" title="${srcWarning(cat)} Cliquez ✏️ pour choisir la colonne source.">⚠️</span>`}
         <button class="cedit" onclick="startEditCat(${js(cat._id)})" title="Éditer nom/couleur/emoji/valeurs">✏️</button>`);
       el.appendChild(row);
     }
@@ -963,6 +1018,10 @@ function readScaleEditor(){
   return out;
 }
 
+// Format en colonnes : motif de l'absence de colonne source d'une catégorie
+function srcWarning(cat){
+  return cat.colonne?`Colonne « ${cat.colonne} » introuvable dans ${CFG.wide}.`:`Colonne source non renseignée (colonne « colonne » de ${CFG.cats}).`;
+}
 function startEditCat(catId){editingCatId=catId;renderCats();}
 function cancelEdit(){editingCatId=null;renderCats();}
 
@@ -996,6 +1055,15 @@ async function saveCatEdit(catId){
   else if(scaleText){
     actions.push(['AddColumn',CFG.cats,'valeurs',{type:'Text'}]);
     updates.valeurs=scaleText;
+  }
+  // Format en colonnes : colonne source de la catégorie
+  const srcSel=document.getElementById('edit-src');
+  if(srcSel){
+    if(APP.colSrc)updates[APP.colSrc]=srcSel.value;
+    else if(srcSel.value){
+      actions.push(['AddColumn',CFG.cats,'colonne',{type:'Text'}]);
+      updates.colonne=srcSel.value;
+    }
   }
   // Devenue catégorie à valeurs alors qu'elle est cochée : elle doit s'afficher seule
   const cat=APP.cats.find(c=>c._id===catId);
@@ -1120,6 +1188,8 @@ function renderDepts(){
   const list=getFilteredList();
   document.getElementById('dbadge').textContent=`(${list.length}/${Object.keys(APP.depts).length})`;
   const activeCats=shownCats();
+  const ro=isColsFormat();   // format en colonnes : lecture seule (saisie dans la table source)
+  const roTip=ro?` – à modifier dans la table ${CFG.wide}`:'';
   wrap.replaceChildren();
   for(const d of list){
     const row=document.createElement('div');
@@ -1130,15 +1200,19 @@ function renderDepts(){
         // Catégorie à valeurs : liste de choix de la valeur (— = département non affecté)
         const r=deptScaleEntry(d,cat);
         const bg=r?(r.entry?.color||UNKNOWN_VAL_COLOR):'#fff';
-        return html`<select class="cval" title="${cat.nom}" style="background:${bg};color:${textOn(bg)}" onchange="setDeptValue(${js(d.code)},${js(cat._id)},this.value)">
+        return html`<select class="cval" ${ro&&'disabled'} title="${cat.nom}${roTip}" style="background:${bg};color:${textOn(bg)}" onchange="setDeptValue(${js(d.code)},${js(cat._id)},this.value)">
           <option value="">—</option>
           ${r&&!r.entry&&html`<option disabled selected>${fmtVal(r.raw)||'?'} – hors échelle</option>`}
           ${r&&r.entry&&!r.exact&&html`<option disabled selected>${fmtVal(r.raw)} → ${r.entry.value}</option>`}
           ${cat.scale.map(s=>html`<option value="${s.value}" ${r?.exact&&r.entry===s&&'selected'}>${s.value}${s.label&&` – ${s.label}`}</option>`)}
         </select>`;
       }
-      if(isEmoCat(cat))return html`<div class="cdot emo${on&&' on'}" title="${cat.nom}" onclick="toggleDeptCat(${js(d.code)},${js(cat._id)})">${cat.emoji}</div>`;
+      if(isEmoCat(cat)){
+        if(ro)return html`<div class="cdot emo ro${on&&' on'}" title="${cat.nom}${roTip}">${cat.emoji}</div>`;
+        return html`<div class="cdot emo${on&&' on'}" title="${cat.nom}" onclick="toggleDeptCat(${js(d.code)},${js(cat._id)})">${cat.emoji}</div>`;
+      }
       const co=col(cat.couleur)||NAMED.bleu;
+      if(ro)return html`<div class="cdot ro" title="${cat.nom}${roTip}" style="background:${on?co:'#ddd'};border-color:${on?co:'#bbb'}"></div>`;
       return html`<div class="cdot" title="${cat.nom}" style="background:${on?co:'#ddd'};border-color:${on?co:'#bbb'}" onclick="toggleDeptCat(${js(d.code)},${js(cat._id)})"></div>`;
     });
     setHtml(row,html`<input type="checkbox" class="dvis" ${d.visible&&'checked'} title="Visible/grisé" onchange="toggleVis(${js(d.code)},this.checked)"><span class="dc">${d.code}</span><span class="dn">${d.nom}</span><div class="dcs">${dots.length?dots:html`<span style="font-size:10px;color:#bbb">—</span>`}</div>`);
@@ -1195,6 +1269,7 @@ async function toggleCat(catId,val){
 }
 // Valeur d'un département pour une catégorie à valeurs ('' = retirer le département de la catégorie)
 async function setDeptValue(code,catId,value){
+  if(isColsFormat())return;   // format en colonnes : lecture seule
   const deptRowId=APP.deptRowId[code];if(!deptRowId)return;
   const cat=APP.cats.find(c=>c._id===catId);if(!cat)return;
   const existing=Object.entries(APP.dcRows).find(([,v])=>v.dept_id===deptRowId&&v.cat_id===catId);
@@ -1226,6 +1301,7 @@ async function toggleVis(code,val){
   await fetchAllTables();
 }
 async function toggleDeptCat(code,catId){
+  if(isColsFormat())return;   // format en colonnes : lecture seule
   const deptRowId=APP.deptRowId[code];if(!deptRowId)return;
   const existing=Object.entries(APP.dcRows).find(([,v])=>v.dept_id===deptRowId&&v.cat_id===catId);
   try{
@@ -1249,12 +1325,88 @@ function tog(h){const b=h.nextElementSibling,a=h.querySelector('.arr');b.classLi
 // ── Fetch tables Grist ────────────────────────────────────
 function findCol(t,...cs){for(const c of cs)if(t[c]!==undefined)return c;return null;}
 
+// ── Format en colonnes (lecture seule) ────────────────────
+// Une ligne par département, une colonne par catégorie. Chaque catégorie indique sa colonne source
+// dans sa colonne « colonne » (identifiant Grist ou libellé de la colonne).
+// Catégorie simple : cellule non vide = département dans la catégorie. Catégorie à valeurs : la cellule est la valeur.
+
+// Métadonnées Grist : type et libellé de chaque colonne, par table
+async function loadColumnsMeta(){
+  try{
+    const t=await grist.docApi.fetchTable(`_grist_Tables`),c=await grist.docApi.fetchTable(`_grist_Tables_column`);
+    const tableOf={};(t.id||[]).forEach((id,i)=>{tableOf[id]=String(t.tableId[i]);});
+    const meta={};
+    (c.id||[]).forEach((_,i)=>{
+      const tb=tableOf[c.parentId[i]];if(!tb)return;
+      (meta[tb]||(meta[tb]={}))[String(c.colId[i])]={type:String(c.type?.[i]||``),label:String(c.label?.[i]||``)};
+    });
+    return meta;
+  }catch(e){console.warn(`Métadonnées Grist :`,e.message);return {};}
+}
+// Nom de colonne comparé sans accents, espaces, ponctuation ni casse (« Niveau équipement » = « Niveau_equipement »)
+const normColName=s=>normTxt(s).replace(/[^a-z0-9]/g,``);
+// Code de département normalisé : 1 / "1" → "01", "2a" → "2A"
+function deptCodeKey(v){
+  const s=String(v??``).trim().toUpperCase();
+  return /^\d$/.test(s)?`0${s}`:s;
+}
+// Cellule « remplie » : case cochée, nombre (≠ 0 pour une catégorie simple), texte non vide, liste non vide
+function cellFilled(v,valued){
+  if(v===null||v===undefined)return false;
+  if(Array.isArray(v))return v[0]===`L`?v.length>1:v.length>0;
+  if(typeof v===`string`)return v.trim()!==``;
+  if(typeof v===`boolean`)return v;
+  if(typeof v===`number`)return valued?Number.isFinite(v):v!==0;
+  return true;
+}
+function loadWideData(w,meta){
+  const colsMeta=meta[CFG.wide]||{};
+  const colIds=Object.keys(w).filter(k=>k!==`id`&&k!==`manualSort`&&!k.startsWith(`gristHelper_`));
+  APP.wideCols=colIds.map(id=>({id,label:colsMeta[id]?.label||id}));
+  // Colonne département : configurée, sinon première référence vers la table des départements, sinon nom usuel
+  const refType=`Ref:${CFG.depts}`;
+  const deptCol=(CFG.colWideDept&&colIds.includes(CFG.colWideDept)?CFG.colWideDept:null)
+    ||colIds.find(c=>colsMeta[c]?.type===refType)
+    ||findCol(w,`dept`,`Dept`,`departement`,`Departement`,`code_dept`,`code`,`Code`);
+  APP.wideDeptCol=deptCol||null;
+  // Colonne source de chaque catégorie (identifiant exact, sinon identifiant ou libellé rapproché)
+  const lookup=new Map();
+  for(const c of colIds){
+    if(!lookup.has(normColName(c)))lookup.set(normColName(c),c);
+    const lab=colsMeta[c]?.label;if(lab&&!lookup.has(normColName(lab)))lookup.set(normColName(lab),c);
+  }
+  for(const cat of APP.cats){
+    const src=cat.colonne?(colIds.includes(cat.colonne)?cat.colonne:lookup.get(normColName(cat.colonne))||null):null;
+    cat.srcCol=src&&src!==deptCol?src:null;
+  }
+  if(!deptCol)return;
+  const isRef=colsMeta[deptCol]?.type===refType;
+  const byId=new Map(Object.values(APP.depts).map(d=>[d._id,d]));
+  const byCode=new Map(Object.values(APP.depts).map(d=>[deptCodeKey(d.code),d]));
+  const ids=w.id||[];
+  for(let i=0;i<ids.length;i++){
+    const dv=w[deptCol][i];
+    const d=isRef?byId.get(dv):byCode.get(deptCodeKey(dv));
+    if(!d)continue;
+    for(const cat of APP.cats){
+      if(!cat.srcCol)continue;
+      const raw=w[cat.srcCol][i];
+      if(!cellFilled(raw,isValCat(cat)))continue;
+      if(!d.catIds.includes(cat._id))d.catIds.push(cat._id);
+      // Liste de choix (['L', ...]) : valeurs jointes
+      d.catVals[cat._id]=Array.isArray(raw)?(raw[0]===`L`?raw.slice(1):raw).join(`, `):raw;
+    }
+  }
+}
+
 async function fetchAllTables(){
   let missing=[];
   let dTable=null,cTable=null,dcTable=null;
   try{dTable=await grist.docApi.fetchTable(CFG.depts);}catch(_){}
   try{cTable=await grist.docApi.fetchTable(CFG.cats);}catch(_){}
-  try{if(CFG.dc)dcTable=await grist.docApi.fetchTable(CFG.dc);}catch(_){}
+  let wTable=null;
+  if(isColsFormat()){try{if(CFG.wide)wTable=await grist.docApi.fetchTable(CFG.wide);}catch(_){}}
+  else{try{if(CFG.dc)dcTable=await grist.docApi.fetchTable(CFG.dc);}catch(_){}}
 
   // Départements
   APP.depts={};APP.deptRowId={};
@@ -1282,19 +1434,27 @@ async function fetchAllTables(){
     const colAct=findCol(cTable,'active','Active','selectionnee','S_lection','s_lection','selection','Selection','selected','actif','Actif','visible','Visible');
     const colEmo=findCol(cTable,'emoji','Emoji','icone','Icone','ic_ne','Ic_ne','icon','Icon');
     const colScale=findCol(cTable,'valeurs','Valeurs','echelle','Echelle','_chelle','niveaux','Niveaux');
-    APP.colEmoji=colEmo;APP.colScale=colScale;APP.colAct=colAct;
+    const colSrc=findCol(cTable,'colonne','Colonne','column','Column','source','Source');
+    APP.colEmoji=colEmo;APP.colScale=colScale;APP.colAct=colAct;APP.colSrc=colSrc;
     const ids=cTable.id||[];
     for(let i=0;i<ids.length;i++){
       const rawAct=colAct?cTable[colAct][i]:false;
       const emoji=colEmo?String(cTable[colEmo][i]??'').trim():'';
       const scale=colScale?parseScale(cTable[colScale][i]):[];
-      APP.cats.push({_id:Number(ids[i])|0,nom:colNom?String(cTable[colNom][i]||`Cat${ids[i]}`):String(ids[i]),couleur:colCol?String(cTable[colCol][i]||'bleu'):'bleu',active:(rawAct===true||rawAct===1),emoji,scale});
+      const colonne=colSrc?String(cTable[colSrc][i]??'').trim():'';
+      APP.cats.push({_id:Number(ids[i])|0,nom:colNom?String(cTable[colNom][i]||`Cat${ids[i]}`):String(ids[i]),couleur:colCol?String(cTable[colCol][i]||'bleu'):'bleu',active:(rawAct===true||rawAct===1),emoji,scale,colonne,srcCol:null});
     }
-  }else{APP.colEmoji=null;APP.colScale=null;APP.colAct=null;missing.push(`Catégories (${CFG.cats})`);}
+  }else{APP.colEmoji=null;APP.colScale=null;APP.colAct=null;APP.colSrc=null;missing.push(`Catégories (${CFG.cats})`);}
 
   // Affiliations
-  APP.dcRows={};
-  if(dcTable){
+  APP.dcRows={};APP.wideCols=[];APP.wideDeptCol=null;
+  if(isColsFormat()){
+    APP.colDcVal=null;
+    if(wTable){
+      loadWideData(wTable,await loadColumnsMeta());
+      if(!APP.wideDeptCol)missing.push(`colonne département introuvable dans ${CFG.wide}`);
+    }else missing.push(`Données en colonnes (${CFG.wide||'table non configurée'})`);
+  }else if(dcTable){
     const colD=findCol(dcTable,CFG.colDept,'dept','Dept','departement','Departement');
     const colC=findCol(dcTable,CFG.colCat,'categorie','Categorie','cat','Categories');
     const colV=findCol(dcTable,...(CFG.colVal?[CFG.colVal]:[]),'valeur','Valeur','value','Value','niveau','Niveau','note','Note');
@@ -1312,7 +1472,7 @@ async function fetchAllTables(){
 
   // Bannière
   const banner=document.getElementById('cfg-banner');
-  if(missing.length){document.getElementById('cfg-banner-msg').textContent='Tables non trouvées : '+missing.join(', ');banner.classList.add('show');}
+  if(missing.length){document.getElementById('cfg-banner-msg').textContent='Configuration à vérifier : '+missing.join(', ');banner.classList.add('show');}
   else banner.classList.remove('show');
 
   buildRegionFilter();
