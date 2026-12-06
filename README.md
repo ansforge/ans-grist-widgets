@@ -4,7 +4,7 @@
 
 ### Carte de France
 
-Ce widget est un fork de [carte-france](https://github.com/Bigorneau15652/map/tree/master/carte-france) proposé par [Bigorneau15652](https://github.com/Bigorneau15652).
+Ce widget est inpiré (optimisé et sécurisé) de [carte-france](https://github.com/Bigorneau15652/map/tree/master/carte-france) proposé par [Bigorneau15652](https://github.com/Bigorneau15652).
 Il a en particulier été enrichi des besoins relatifs aux produits du domaine Urgences.
 
 * Option pour afficher les numéros de départements sur la carte
@@ -12,6 +12,7 @@ Il a en particulier été enrichi des besoins relatifs aux produits du domaine U
 * Gestion des catégories représentées par des emojis
 * Ajout d'un compteur pour chaque catégorie de la légende
 * Ajout d'un contour renforcé à la sélection d'une région/d'un département
+* Gestion des catégories avec échelles de valeurs
 
 ## Ajouter un widget personnalisé dans une vue Grist
 
