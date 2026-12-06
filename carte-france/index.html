@@ -441,7 +441,9 @@ function valKey(v){
 }
 function parseScale(raw){
   const out=[],seen=new Set();
-  for(const part of String(raw??``).split(/[;\n]/)){
+  // Liste de choix Grist (['L', ...]) : chaque choix est une entrée
+  const text=Array.isArray(raw)?(raw[0]===`L`?raw.slice(1):raw).join(`;`):String(raw??``);
+  for(const part of text.split(/[;\n]/)){
     const m=/^\s*([^=]+?)\s*=\s*(\S+)(?:\s+(.*?))?\s*$/.exec(part);if(!m)continue;
     const key=valKey(m[1]);if(!key||seen.has(key))continue;seen.add(key);
     out.push({value:m[1].trim(),key,couleur:m[2],color:col(m[2]),label:(m[3]||``).trim()});
@@ -1388,6 +1390,14 @@ function tog(h){const b=h.nextElementSibling,a=h.querySelector('.arr');b.classLi
 
 // ── Fetch tables Grist ────────────────────────────────────
 function findCol(t,...cs){for(const c of cs)if(t[c]!==undefined)return c;return null;}
+// Colonne d'échelle des catégories quand son identifiant n'est pas un nom usuel :
+// 1. colonne dont une cellule est une échelle avec au moins une couleur reconnue (« 1=#ff0000; 2=… ») ;
+// 2. sinon identifiant rapproché (Valeur, Liste_valeurs, Valeurs_couleurs, Echelle_2, Niveau…).
+function findScaleCol(t,exclude){
+  const cols=Object.keys(t).filter(k=>k!==`id`&&k!==`manualSort`&&!k.startsWith(`gristHelper_`)&&!exclude.includes(k));
+  return cols.find(k=>(t[k]||[]).some(v=>parseScale(v).some(s=>s.color)))
+    ||cols.find(k=>/(valeur|echelle|chelle|niveau)/.test(normColName(k)))||null;
+}
 
 // ── Format en colonnes (lecture seule) ────────────────────
 // Une ligne par département, une colonne par catégorie. Chaque catégorie indique sa colonne source
@@ -1497,8 +1507,10 @@ async function fetchAllTables(){
     const colCol=findCol(cTable,'couleur','color','Color','Couleur');
     const colAct=findCol(cTable,'active','Active','selectionnee','S_lection','s_lection','selection','Selection','selected','actif','Actif','visible','Visible');
     const colEmo=findCol(cTable,'emoji','Emoji','icone','Icone','ic_ne','Ic_ne','icon','Icon');
-    const colScale=findCol(cTable,'valeurs','Valeurs','echelle','Echelle','_chelle','niveaux','Niveaux');
     const colSrc=findCol(cTable,'colonne','Colonne','column','Column','source','Source');
+    // Échelle : noms usuels, sinon nom rapproché (valeur(s), échelle, niveau(x)…), sinon contenu au format « 1=#ff0000; 2=… »
+    const colScale=findCol(cTable,'valeurs','Valeurs','echelle','Echelle','_chelle','niveaux','Niveaux')
+      ||findScaleCol(cTable,[colNom,colCol,colAct,colEmo,colSrc]);
     APP.colEmoji=colEmo;APP.colScale=colScale;APP.colAct=colAct;APP.colSrc=colSrc;APP.colNom=colNom;APP.colCol=colCol;
     const ids=cTable.id||[];
     for(let i=0;i<ids.length;i++){
