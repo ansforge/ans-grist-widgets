@@ -1390,15 +1390,6 @@ function tog(h){const b=h.nextElementSibling,a=h.querySelector('.arr');b.classLi
 
 // ── Fetch tables Grist ────────────────────────────────────
 function findCol(t,...cs){for(const c of cs)if(t[c]!==undefined)return c;return null;}
-// Colonne d'échelle des catégories quand son identifiant n'est pas un nom usuel :
-// 1. colonne dont une cellule est une échelle avec au moins une couleur reconnue (« 1=#ff0000; 2=… ») ;
-// 2. sinon identifiant rapproché (Valeur, Liste_valeurs, Valeurs_couleurs, Echelle_2, Niveau…).
-function findScaleCol(t,exclude){
-  const cols=Object.keys(t).filter(k=>k!==`id`&&k!==`manualSort`&&!k.startsWith(`gristHelper_`)&&!exclude.includes(k));
-  return cols.find(k=>(t[k]||[]).some(v=>parseScale(v).some(s=>s.color)))
-    ||cols.find(k=>/(valeur|echelle|chelle|niveau)/.test(normColName(k)))||null;
-}
-
 // ── Format en colonnes (lecture seule) ────────────────────
 // Une ligne par département, une colonne par catégorie. Chaque catégorie indique sa colonne source
 // dans sa colonne « colonne » (identifiant Grist ou libellé de la colonne).
@@ -1508,9 +1499,7 @@ async function fetchAllTables(){
     const colAct=findCol(cTable,'active','Active','selectionnee','S_lection','s_lection','selection','Selection','selected','actif','Actif','visible','Visible');
     const colEmo=findCol(cTable,'emoji','Emoji','icone','Icone','ic_ne','Ic_ne','icon','Icon');
     const colSrc=findCol(cTable,'colonne','Colonne','column','Column','source','Source');
-    // Échelle : noms usuels, sinon nom rapproché (valeur(s), échelle, niveau(x)…), sinon contenu au format « 1=#ff0000; 2=… »
-    const colScale=findCol(cTable,'valeurs','Valeurs','echelle','Echelle','_chelle','niveaux','Niveaux')
-      ||findScaleCol(cTable,[colNom,colCol,colAct,colEmo,colSrc]);
+    const colScale=findCol(cTable,'valeurs','Valeurs','echelle','Echelle','_chelle','niveaux','Niveaux');
     APP.colEmoji=colEmo;APP.colScale=colScale;APP.colAct=colAct;APP.colSrc=colSrc;APP.colNom=colNom;APP.colCol=colCol;
     const ids=cTable.id||[];
     for(let i=0;i<ids.length;i++){
