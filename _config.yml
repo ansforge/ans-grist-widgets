@@ -1,4 +1,5 @@
 # Site GitHub Pages (construit par .github/workflows/pages.yml)
 # node_modules est listé explicitement : définir exclude remplace la liste par défaut de Jekyll.
-# La source carte-france.js n'est pas publiée : index.html y charge carte-france.min.js.
-exclude: [package.json, package-lock.json, tools, node_modules, carte-france/assets/carte-france.js]
+# carte-france/assets/carte-france.js n'est PAS exclu ici : si la publication depuis la branche est encore active,
+# le site reste fonctionnel (source non minifiée). Le workflow pages.yml le retire après minification.
+exclude: [package.json, package-lock.json, tools, node_modules]

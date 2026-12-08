@@ -145,6 +145,46 @@ function applySplits(feats){
   return out;
 }
 
+// ── Contours sans trous ni enclaves ───────────────────────
+// Choix d'affichage, volontairement différent des données officielles (fichiers GeoJSON inchangés) :
+//  - les trous sont bouchés : plans d'eau (étang de Berre) et enclave étrangère (Llívia, Espagne)
+//    prennent la couleur du département qui les entoure ;
+//  - une partie de département entièrement à l'intérieur d'un autre département est supprimée,
+//    la zone prend la couleur du département qui l'entoure : Hautes-Pyrénées dans le 64 (64B),
+//    Enclave des papes (Vaucluse) dans la Drôme, enclave du Nord dans le Pas-de-Calais.
+// Même traitement pour les contours des régions.
+const geoParts=g=>g?.type===`Polygon`?[g.coordinates]:g?.type===`MultiPolygon`?g.coordinates:[];
+function ringBox(r){
+  let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+  for(const[x,y]of r){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
+  return[x0,y0,x1,y1];
+}
+function pointInRing([px,py],r){
+  let c=false;
+  for(let i=0,j=r.length-1;i<r.length;j=i++){
+    const[xi,yi]=r[i],[xj,yj]=r[j];
+    if((yi>py)!==(yj>py)&&px<(xj-xi)*(py-yi)/(yj-yi)+xi)c=!c;
+  }
+  return c;
+}
+// Anneau entièrement contenu dans un autre (tous ses sommets à l'intérieur)
+function ringInside(inner,innerBox,outer,outerBox){
+  if(innerBox[0]<outerBox[0]||innerBox[1]<outerBox[1]||innerBox[2]>outerBox[2]||innerBox[3]>outerBox[3])return false;
+  return inner.every(p=>pointInRing(p,outer));
+}
+function withoutEnclaves(feats){
+  const outers=feats.map(f=>geoParts(f.geometry).map(p=>({ring:p[0],box:ringBox(p[0])})));
+  return feats.map((f,i)=>{
+    const parts=geoParts(f.geometry);
+    if(!parts.length)return f;
+    const kept=outers[i]
+      .filter(o=>!outers.some((others,j)=>j!==i&&others.some(h=>ringInside(o.ring,o.box,h.ring,h.box))))
+      .map(o=>[o.ring]);                       // contour extérieur seul : trous supprimés
+    const coords=kept.length?kept:parts.map(p=>[p[0]]);   // jamais de département vide
+    return{...f,geometry:coords.length===1?{type:`Polygon`,coordinates:coords[0]}:{type:`MultiPolygon`,coordinates:coords}};
+  });
+}
+
 // ── Config ────────────────────────────────────────────────
 // format : 'rows' = table Affiliations (une ligne par couple département/catégorie)
 //          'cols' = table dédiée en colonnes (une ligne par département, une colonne par catégorie), lecture seule
@@ -447,7 +487,7 @@ function renderMap(geojson){
   for(const c of Object.keys(DT)){if(mLayers[c]){mMaps[c].removeLayer(mLayers[c]);delete mLayers[c];}}
 
   const dtSet=new Set(Object.keys(DT));
-  const feats=applySplits(geojson?.features||[]);
+  const feats=withoutEnclaves(applySplits(geojson?.features||[]));
   const metroFeats=feats.filter(f=>!dtSet.has(String(f.properties?.code||'')));
   const dtF={};
   for(const f of feats){const c=String(f.properties?.code||'');if(dtSet.has(c))dtF[c]=f;}
@@ -743,7 +783,7 @@ let regionLayers=[];       // [{map,layer}] actuellement dessinés
 let drawnRegion=``;        // région actuellement dessinée
 const normTxt=s=>String(s||``).trim().toLowerCase().normalize(`NFD`).replace(/[̀-ͯ]/g,``);
 async function loadRegionFeats(){
-  if(!regionFeats){try{regionFeats=(await fetchJson(REGIONS_URL)).features||[];}catch(e){console.warn(`Contours des régions :`,e.message);regionFeats=[];}}
+  if(!regionFeats){try{regionFeats=withoutEnclaves((await fetchJson(REGIONS_URL)).features||[]);}catch(e){console.warn(`Contours des régions :`,e.message);regionFeats=[];}}
   return regionFeats;
 }
 function clearRegionOutline(){

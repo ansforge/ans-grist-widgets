@@ -29,6 +29,8 @@ jobs:
       - run: npm run check
       # carte-france.js → carte-france.min.js + empreinte SRI ; index.html réécrit pour la charger
       - run: npm run build
+      # La source n'est pas publiée : seule la version minifiée est chargée par index.html
+      - run: rm carte-france/assets/carte-france.js
       - uses: actions/configure-pages@v5
       # Même construction Jekyll que la publication depuis la branche (README.md → page d'accueil, .md → .html)
       - uses: actions/jekyll-build-pages@v1
