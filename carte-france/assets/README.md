@@ -21,7 +21,7 @@ Seul fichier de ce dossier à modifier à la main : c'est le code du widget (ext
 - **Dans le dépôt**, `index.html` charge `carte-france.js` tel quel, sans empreinte : on peut le modifier et tester directement en local.
 - **À la publication**, le workflow `.github/workflows/pages.yml` lance `npm run build` (`tools/build.mjs`) : il génère `carte-france.min.js` (terser), calcule son empreinte SHA-384 et réécrit la balise de `index.html` pour charger `carte-france.min.js` avec son attribut `integrity`. La source `carte-france.js` n'est pas publiée.
 - `carte-france.min.js` n'est jamais commité (`.gitignore`).
-- Les fonctions appelées depuis les attributs `onclick="…"` doivent rester des fonctions globales (pas de `type="module"`) : la minification conserve les noms globaux, et `tools/build.mjs` échoue si l'un d'eux venait à manquer.
+- Aucun gestionnaire inline (`onclick="…"`, interdit par la CSP) : les boutons et champs portent `data-click="nom"` (ou `data-change`, `data-input`, `data-keydown`), et `nom` doit figurer dans la liste blanche `const ACTIONS = {…}` en fin de fichier. `npm run check` et `tools/build.mjs` échouent si une action manque (voir `tools/README.md`).
 
 ## Empreintes (SRI)
 

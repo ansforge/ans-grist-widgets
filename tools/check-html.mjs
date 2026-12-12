@@ -17,8 +17,11 @@ const HTML_SINKS = new Set(['innerHTML', 'outerHTML']);
 const HTML_SINK_CALLS = new Set(['insertAdjacentHTML', 'write', 'writeln', 'createContextualFragment']);
 const SINK_ALLOWED_IN = 'setHtml';                             // seule fonction autorisée à écrire innerHTML
 
+// Attribut gestionnaire d'événement dans une balise : <button onclick="…">, <img onerror=…>
+// (les valeurs d'attributs entre guillemets peuvent contenir > : title="a > b" onclick="…")
+const INLINE_HANDLER_RE = /<[a-zA-Z][\w-]*(?:\s+[^\s=>"']+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>"']+))?)*?\s+(on[a-z]+)\s*=/i;
+
 const isHtmlTag = (n) => n?.type === 'TaggedTemplateExpression' && n.tag.type === 'Identifier' && n.tag.name === 'html';
-const isCall = (n, name) => n?.type === 'CallExpression' && n.callee.type === 'Identifier' && n.callee.name === name;
 const propName = (m) => (m.computed ? (m.property.type === 'Literal' ? m.property.value : null) : m.property.name);
 
 // Expression dont la valeur ne peut être qu'une constante littérale (ou rien) :
@@ -133,6 +136,9 @@ export function checkSource(code, { lineOffset = 0 } = {}) {
     // R4 à R7 — contexte de chaque ${…} dans un gabarit html`…`
     if (isHtmlTag(node)) {
       const { quasis, expressions } = node.quasi;
+      // R4 — gestionnaire inline (onclick="…") : bloqué par la CSP, utiliser data-click / data-change…
+      const handler = quasis.map((q) => q.value.cooked ?? q.value.raw).join('x').match(INLINE_HANDLER_RE);
+      if (handler) report(node, 'R4', `Gestionnaire inline ${handler[1]}="…" interdit (CSP sans 'unsafe-inline') : utiliser data-click / data-change / data-input / data-keydown.`);
       let prefix = '';
       expressions.forEach((expr, i) => {
         prefix += (quasis[i].value.cooked ?? quasis[i].value.raw);
@@ -143,8 +149,6 @@ export function checkSource(code, { lineOffset = 0 } = {}) {
           report(expr, 'R5', 'Valeur d\'attribut sans guillemets : entourer de "…".');
         } else if (ctx.kind === 'tag' && !isConstant(expr)) {
           report(expr, 'R6', 'Valeur dynamique à la place d\'un attribut : seule une constante est permise (ex. ${ok && \'checked\'}).');
-        } else if (ctx.kind === 'attr' && ctx.name.startsWith('on') && !isCall(expr, 'js')) {
-          report(expr, 'R4', `Valeur dans le gestionnaire ${ctx.name}="…" : utiliser js(valeur).`);
         } else if (ctx.kind === 'attr' && URL_ATTRS.has(ctx.name) && !isConstant(expr)) {
           report(expr, 'R5', `URL dynamique dans ${ctx.name}="…" interdite (risque javascript:).`);
         }
@@ -166,6 +170,31 @@ export function inlineScripts(htmlText) {
   return out;
 }
 
+/**
+ * R8 — règles propres aux pages .html :
+ *  - une Content-Security-Policy est déclarée, sans 'unsafe-inline' dans script-src ;
+ *  - aucun gestionnaire inline (onclick="…") ni script inline : la CSP les bloquerait.
+ */
+export function checkPage(htmlText) {
+  const issues = [];
+  const lineOf = (i) => htmlText.slice(0, i).split('\n').length;
+  // Commentaires remplacés par des espaces (mêmes positions, donc mêmes numéros de ligne)
+  const text = htmlText.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, ' '));
+  const csp = /<meta\s+http-equiv=["']Content-Security-Policy["']\s+content=(?:"([^"]*)"|'([^']*)')/i.exec(text);
+  if (!csp) issues.push({ line: 1, column: 1, rule: 'R8', message: 'Aucune Content-Security-Policy déclarée (<meta http-equiv="Content-Security-Policy">).' });
+  else {
+    const scriptSrc = (/(?:^|;)\s*script-src\s+([^;]*)/i.exec(csp[1] ?? csp[2]) || [])[1] ?? '';
+    if (/'unsafe-inline'/i.test(scriptSrc)) issues.push({ line: lineOf(csp.index), column: 1, rule: 'R8', message: 'script-src autorise \'unsafe-inline\' : tout script ou gestionnaire injecté s\'exécuterait. Utiliser data-click / data-change….' });
+  }
+  for (const m of text.matchAll(new RegExp(INLINE_HANDLER_RE.source, 'gi'))) {
+    issues.push({ line: lineOf(m.index), column: 1, rule: 'R8', message: `Gestionnaire inline ${m[1]}="…" bloqué par la CSP : utiliser data-click / data-change / data-input / data-keydown.` });
+  }
+  for (const s of inlineScripts(text)) {
+    if (s.code.trim()) issues.push({ line: s.lineOffset, column: 1, rule: 'R8', message: 'Script inline bloqué par la CSP : le placer dans un fichier assets/*.js.' });
+  }
+  return issues;
+}
+
 /** Code à contrôler d'un fichier : le fichier entier pour un .js / .mjs, ses scripts inline pour un .html. */
 export function scriptsOf(file, text) {
   return /\.m?js$/i.test(file) ? [{ code: text, lineOffset: 0 }] : inlineScripts(text);
@@ -177,9 +206,11 @@ function main(files) {
   let total = 0;
   for (const file of files) {
     const text = readFileSync(file, 'utf8');
-    for (const { code, lineOffset } of scriptsOf(file, text)) {
+    const units = [...scriptsOf(file, text)];
+    if (!/\.m?js$/i.test(file)) units.push({ page: true });
+    for (const { code, lineOffset, page } of units) {
       let issues;
-      try { issues = checkSource(code, { lineOffset }); }
+      try { issues = page ? checkPage(text) : checkSource(code, { lineOffset }); }
       catch (e) { console.error(`${file}: erreur d'analyse JavaScript : ${e.message}`); return 2; }
       for (const i of issues) {
         console.log(gha

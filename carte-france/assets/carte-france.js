@@ -30,14 +30,26 @@ function valKey(v){
   const n=Number(s.replace(`,`,`.`));
   return Number.isFinite(n)?String(n):s.toLowerCase();
 }
+// Éléments d'une liste Grist (['L', …] ou tableau simple) ; null si la valeur n'est pas une liste
+function listItems(raw){
+  if(!Array.isArray(raw))return null;
+  return raw[0]===`L`?raw.slice(1):raw;
+}
 function parseScale(raw){
   const out=[],seen=new Set();
-  // Liste de choix Grist (['L', ...]) : chaque choix est une entrée
-  const text=Array.isArray(raw)?(raw[0]===`L`?raw.slice(1):raw).join(`;`):String(raw??``);
+  // Liste de choix Grist : chaque choix est une entrée
+  const items=listItems(raw);
+  const text=items?items.join(`;`):String(raw??``);
   for(const part of text.split(/[;\n]/)){
-    const m=/^\s*([^=]+?)\s*=\s*(\S+)(?:\s+(.*?))?\s*$/.exec(part);if(!m)continue;
-    const key=valKey(m[1]);if(!key||seen.has(key))continue;seen.add(key);
-    out.push({value:m[1].trim(),key,couleur:m[2],color:col(m[2]),label:(m[3]||``).trim()});
+    // « valeur = couleur libellé » : découpage au premier « = » puis au premier blanc
+    // (pas de regex à quantificateurs voisins, coûteuse en retour arrière sur une saisie longue)
+    const eq=part.indexOf(`=`);if(eq<0)continue;
+    const value=part.slice(0,eq).trim(),rest=part.slice(eq+1).trim();if(!value||!rest)continue;
+    const sp=rest.search(/\s/),couleur=sp<0?rest:rest.slice(0,sp),label=sp<0?``:rest.slice(sp).trim();
+    const key=valKey(value);
+    if(!key||seen.has(key))continue;
+    seen.add(key);
+    out.push({value,key,couleur,color:col(couleur),label});
   }
   return out;
 }
@@ -81,11 +93,12 @@ function activeColorCats(){return shownCats().filter(c=>!isEmoCat(c)&&!isValCat(
 function activeEmoCats(){return shownCats().filter(isEmoCat);}
 // ── Sécurité : construction du HTML ───────────────────────
 // Tout HTML est construit avec le gabarit html`…` : chaque ${valeur} y est échappée
-// automatiquement, sauf ce qui a déjà été produit par html`…` ou js().
+// automatiquement, sauf ce qui a déjà été produit par html`…`.
 //   - tableau de html`…`  → concaténé (ne pas faire .join(), qui produirait du texte échappé)
 //   - null / undefined / false → rien
-//   - argument de gestionnaire inline (onclick="f(${…})") → toujours js(valeur)
 //   - insertion dans la page → setHtml(element, html`…`) ; jamais .innerHTML directement
+//   - aucun gestionnaire inline (onclick="…") : la CSP de la page les bloque (pas de 'unsafe-inline'
+//     dans script-src) ; utiliser data-click / data-change… (voir « Actions de l'interface »)
 // Règles vérifiées automatiquement : node tools/check-html.mjs (voir tools/README.md).
 class SafeHtml{constructor(s){this.s=s;}toString(){return this.s;}}
 function escHtml(s){return String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));}
@@ -100,11 +113,39 @@ function html(strings,...vals){
   for(let i=0;i<vals.length;i++)out+=htmlPart(vals[i])+strings[i+1];
   return new SafeHtml(out);
 }
-// Valeur littérale JavaScript sûre dans un attribut onclick="…" (chaîne, nombre, booléen)
-function js(v){return new SafeHtml(escHtml(JSON.stringify(v??null)));}
 function setHtml(el,h){
   if(!(h instanceof SafeHtml))throw new TypeError(`setHtml attend un gabarit html\`…\``);
   el.innerHTML=h.s;
+}
+
+// ── Actions de l'interface ────────────────────────────────
+// Les éléments désignent l'action à exécuter, sans code JavaScript dans la page :
+//   <button data-click="setMode" data-args='["unique"]'>   → setMode("unique")
+//   <select data-change="setBase" data-arg="value">         → setBase(valeur de la liste)
+//   data-args : arguments fixes (tableau JSON) ; dans un gabarit : data-args="${args(a, b)}"
+//   data-arg  : ajoute en dernier argument "value" (valeur), "checked" (case cochée) ou "el" (l'élément)
+//   data-keydown : déclenché par la touche Entrée
+// Seules les fonctions de la liste blanche ACTIONS (en fin de fichier) peuvent être appelées.
+function args(...v){return JSON.stringify(v);}
+// Promesse lancée sans attendre son résultat (action, rafraîchissement…) : ses erreurs sont
+// journalisées au lieu de finir en rejet non géré. Accepte aussi une valeur non-promesse.
+function runAsync(p){Promise.resolve(p).catch(e=>console.error(e));}
+function bindActions(actions){
+  for(const type of [`click`,`change`,`input`,`keydown`]){
+    document.addEventListener(type,e=>{
+      const el=e.target instanceof Element?e.target.closest(`[data-${type}]`):null;
+      if(!el||(type===`keydown`&&e.key!==`Enter`))return;
+      const name=el.getAttribute(`data-${type}`);
+      const fn=Object.prototype.hasOwnProperty.call(actions,name)?actions[name]:null;
+      if(typeof fn!==`function`){console.warn(`Action inconnue : ${name}`);return;}
+      let list;
+      try{list=el.dataset.args?JSON.parse(el.dataset.args):[];}catch(_){console.warn(`data-args invalide :`,el.dataset.args);return;}
+      if(!Array.isArray(list))return;
+      const a=el.dataset.arg;
+      if(a===`value`)list.push(el.value);else if(a===`checked`)list.push(el.checked);else if(a===`el`)list.push(el);
+      runAsync(fn(...list));
+    });
+  }
 }
 // Emojis à afficher pour un département (catégories emoji actives auxquelles il appartient)
 function deptEmojis(code){
@@ -153,10 +194,17 @@ function applySplits(feats){
 //    la zone prend la couleur du département qui l'entoure : Hautes-Pyrénées dans le 64 (64B),
 //    Enclave des papes (Vaucluse) dans la Drôme, enclave du Nord dans le Pas-de-Calais.
 // Même traitement pour les contours des régions.
-const geoParts=g=>g?.type===`Polygon`?[g.coordinates]:g?.type===`MultiPolygon`?g.coordinates:[];
+function geoParts(g){
+  if(g?.type===`Polygon`)return[g.coordinates];
+  if(g?.type===`MultiPolygon`)return g.coordinates;
+  return[];
+}
 function ringBox(r){
   let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
-  for(const[x,y]of r){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
+  for(const[x,y]of r){
+    x0=Math.min(x0,x);x1=Math.max(x1,x);
+    y0=Math.min(y0,y);y1=Math.max(y1,y);
+  }
   return[x0,y0,x1,y1];
 }
 function pointInRing([px,py],r){
@@ -207,7 +255,11 @@ function loadConfig(opts){
 let ALL_TABLES=[], TABLE_COLS={};
 function makeOpts(sel,list,current){
   setHtml(sel,html`<option value="">— choisir —</option>`);
-  for(const{id,label}of list){const o=document.createElement('option');o.value=id;o.textContent=label;if(id===current)o.selected=true;sel.appendChild(o);}
+  for(const{id,label}of list){
+    const o=document.createElement('option');
+    o.value=id;o.textContent=label;o.selected=id===current;
+    sel.appendChild(o);
+  }
 }
 async function loadTableCols(tableId){
   if(!tableId||TABLE_COLS[tableId])return;
@@ -267,7 +319,7 @@ async function saveConfig(){
   if(!c.depts||!c.cats){msg.className='err';msg.style.display='block';msg.textContent='⚠️ Sélectionnez au minimum les tables Départements et Catégories.';return;}
   if(c.format===`cols`&&!c.wide){msg.className='err';msg.style.display='block';msg.textContent='⚠️ Format en colonnes : sélectionnez la table des données en colonnes.';return;}
   Object.assign(CFG,c);
-  try{await grist.setOptions({tableDepts:CFG.depts,tableCats:CFG.cats,tableDc:CFG.dc,colDept:CFG.colDept,colCat:CFG.colCat,colVal:CFG.colVal,format:CFG.format,tableWide:CFG.wide,colWideDept:CFG.colWideDept,showCodes:APP.showCodes});msg.className='ok';msg.style.display='block';msg.textContent='✅ Configuration sauvegardée !';setTimeout(()=>{closeModal('cfg-modal');fetchAllTables();},700);}
+  try{await grist.setOptions({tableDepts:CFG.depts,tableCats:CFG.cats,tableDc:CFG.dc,colDept:CFG.colDept,colCat:CFG.colCat,colVal:CFG.colVal,format:CFG.format,tableWide:CFG.wide,colWideDept:CFG.colWideDept,showCodes:APP.showCodes});msg.className='ok';msg.style.display='block';msg.textContent='✅ Configuration sauvegardée !';setTimeout(()=>{closeModal('cfg-modal');runAsync(fetchAllTables());},700);}
   catch(e){msg.className='err';msg.style.display='block';msg.textContent='❌ Erreur : '+e.message;}
 }
 function showGuide(){document.getElementById('guide-modal').classList.remove('gone');}
@@ -303,7 +355,7 @@ const LABEL_MIN_PX=22;        // taille minimale (pixels) d'un département pour
 
 // Point d'ancrage : centre de gravité du plus grand morceau du département
 function labelPoint(geom){
-  const polys=geom?.type===`Polygon`?[geom.coordinates]:geom?.type===`MultiPolygon`?geom.coordinates:[];
+  const polys=geoParts(geom);
   let best=null,bestA=0;
   for(const p of polys){
     const ring=p?.[0]||[];let a=0,cx=0,cy=0;
@@ -425,7 +477,7 @@ function deptColor(code){
   const d=APP.depts[code];if(!d)return null;
   if(APP.mode==='unique')return APP.uniqueColor;
   if(APP.mode==='choropleth'){
-    const vals=Object.values(APP.depts).map(x=>x.valeur).filter(v=>typeof v==='number'&&!isNaN(v));
+    const vals=Object.values(APP.depts).map(x=>x.valeur).filter(v=>Number.isFinite(v));
     if(!vals.length)return null;
     const mn=Math.min(...vals),mx=Math.max(...vals);
     if(mn===mx)return APP.choroHigh;
@@ -528,7 +580,11 @@ function renderLegend(){
   const vc=activeValCat();
   if(vc){
     const counts=new Map();let unknown=0;
-    for(const d of depts){const r=deptScaleEntry(d,vc);if(!r)continue;if(r.entry)counts.set(r.key,(counts.get(r.key)||0)+1);else unknown++;}
+    for(const d of depts){
+      const r=deptScaleEntry(d,vc);
+      if(!r)continue;
+      if(r.entry){counts.set(r.key,(counts.get(r.key)||0)+1);}else{unknown++;}
+    }
     const rows=vc.scale.map(s=>html`<div class="lr"><div class="ld" style="background:${s.color||UNKNOWN_VAL_COLOR}"></div>${cnt(counts.get(s.key)||0)}${levelRange(vc.scale,s)}${s.label&&html`<span class="lv">– ${s.label}</span>`}</div>`);
     if(unknown)rows.push(html`<div class="lr"><div class="ld" style="background:${UNKNOWN_VAL_COLOR}"></div>${cnt(unknown)}<i>Hors échelle</i></div>`);
     const hidden=APP.cats.filter(c=>c.active).length-1;
@@ -548,14 +604,23 @@ function renderLegend(){
 
 // ── Catégories : rendu + édition ──────────────────────────
 function colorChips(selectedHex){
-  return NAMED_COLORS.map(({k,v})=>html`<div class="col-chip${selectedHex===v&&' sel'}" style="background:${v}" title="${k}" onclick="pickColor(${js(v)},${js(k)})"></div>`);
+  return NAMED_COLORS.map(({k,v})=>html`<div class="col-chip${selectedHex===v&&' sel'}" style="background:${v}" title="${k}" data-click="pickColor" data-args="${args(v,k)}"></div>`);
 }
+// Code HEX saisi à la main : aucune pastille n'est plus sélectionnée
+function clearChipSelection(){document.querySelectorAll('.col-chip').forEach(c=>c.classList.remove('sel'));}
+function removeScaleRow(btn){btn.parentElement.remove();}
 function pickColor(hex,name){
   // Comparaison par nom : le navigateur normalise style.background en rgb(...), jamais égal au code HEX
   document.querySelectorAll('.col-chip').forEach(c=>c.classList.toggle('sel',c.title===name));
   const hx=document.getElementById('edit-hex');if(hx){hx.value=hex;}
 }
 
+// Pastille d'une catégorie : dégradé (à valeurs), emoji, ou couleur (co : couleur reconnue, coD : couleur affichée)
+function catSwatch(cat,co,coD){
+  if(isValCat(cat))return html`<div class="csw" style="background:${scaleGradient(cat.scale)}" title="Catégorie à valeurs : ${serializeScale(cat.scale)}"></div>`;
+  if(isEmoCat(cat))return html`<div class="csw emo" title="Catégorie emoji">${cat.emoji}</div>`;
+  return html`<div class="csw" style="background:${coD}" title="${cat.couleur||''}${!co&&' (couleur non reconnue)'}"></div>`;
+}
 function renderCats(){
   const el=document.getElementById('cl');
   document.getElementById('cbadge').textContent=APP.cats.length?`(${APP.cats.length})`:'';
@@ -580,17 +645,17 @@ function renderCats(){
       div.className='cat-edit-row';
       div.dataset.cat=String(cat._id);
       setHtml(div,html`
-        <input type="text" id="edit-cat-name" value="${cat.nom}" placeholder="Nom de la catégorie">
+        <input type="text" id="edit-cat-name" value="${cat.nom}" placeholder="Nom de la catégorie" aria-label="Nom de la catégorie">
         <div class="col-row">${colorChips(co||'')}</div>
         <div style="display:flex;align-items:center;gap:5px;font-size:10px;color:#666">
-          HEX : <input type="text" class="col-hex" id="edit-hex" value="${co||cat.couleur||''}" placeholder="#3498db" oninput="document.querySelectorAll('.col-chip').forEach(c=>c.classList.remove('sel'))">
+          <label for="edit-hex">HEX :</label> <input type="text" class="col-hex" id="edit-hex" value="${co||cat.couleur||''}" placeholder="#3498db" data-input="clearChipSelection">
         </div>
         <div style="display:flex;align-items:center;gap:5px;font-size:10px;color:#666">
-          Emoji : <input type="text" class="col-hex" id="edit-emoji" style="width:52px;font-size:13px;font-family:inherit" value="${cat.emoji||''}" placeholder="🐄">
+          <label for="edit-emoji">Emoji :</label> <input type="text" class="col-hex" id="edit-emoji" style="width:52px;font-size:13px;font-family:inherit" value="${cat.emoji||''}" placeholder="🐄">
           <span>si renseigné, remplace la couleur</span>
         </div>
         ${isColsFormat()&&html`<div style="display:flex;align-items:center;gap:5px;font-size:10px;color:#666">
-          Colonne source : <select id="edit-src" style="flex:1;min-width:0;font-size:11px">
+          <label for="edit-src">Colonne source :</label> <select id="edit-src" style="flex:1;min-width:0;font-size:11px">
             <option value="">— aucune —</option>
             ${cat.colonne&&!cat.srcCol&&html`<option value="${cat.colonne}" selected>${cat.colonne} (introuvable)</option>`}
             ${APP.wideCols.filter(c=>c.id!==APP.wideDeptCol).map(c=>html`<option value="${c.id}" ${c.id===cat.srcCol&&'selected'}>${c.label}${c.label!==c.id&&` (${c.id})`}</option>`)}
@@ -600,13 +665,13 @@ function renderCats(){
           <div class="sv-hd">Valeurs <span>si renseignées : une couleur par valeur, catégorie affichée seule</span></div>
           <div id="edit-scale"></div>
           <div class="sv-btns">
-            <button class="btn-sm" onclick="addScaleRow()">+ Valeur</button>
-            <button class="btn-sm" onclick="fillDefaultScale()" title="Remplace par une échelle 1 à 5 du jaune au rouge">Échelle 1–5</button>
+            <button class="btn-sm" data-click="addScaleRow">+ Valeur</button>
+            <button class="btn-sm" data-click="fillDefaultScale" title="Remplace par une échelle 1 à 5 du jaune au rouge">Échelle 1–5</button>
           </div>
         </div>
         <div class="cat-edit-btns">
-          <button class="btn-sm" onclick="cancelEdit()">Annuler</button>
-          <button class="btn-sm ok" onclick="saveCatEdit(${js(cat._id)})">✓ Enregistrer</button>
+          <button class="btn-sm" data-click="cancelEdit">Annuler</button>
+          <button class="btn-sm ok" data-click="saveCatEdit" data-args="${args(cat._id)}">✓ Enregistrer</button>
         </div>`);
       el.appendChild(div);
       for(const s of cat.scale)addScaleRow(s.value,s.color||UNKNOWN_VAL_COLOR,s.label);
@@ -614,17 +679,13 @@ function renderCats(){
       const row=document.createElement('div');
       row.className='cr'+(cat.active?' on':'');
       setHtml(row,html`
-        <input type="checkbox" class="cchk" ${cat.active&&'checked'} onchange="toggleCat(${js(cat._id)},this.checked)">
-        ${isValCat(cat)
-          ?html`<div class="csw" style="background:${scaleGradient(cat.scale)}" title="Catégorie à valeurs : ${serializeScale(cat.scale)}"></div>`
-          :isEmoCat(cat)
-          ?html`<div class="csw emo" title="Catégorie emoji">${cat.emoji}</div>`
-          :html`<div class="csw" style="background:${coD}" title="${cat.couleur||''}${!co&&' (couleur non reconnue)'}"></div>`}
+        <input type="checkbox" class="cchk" ${cat.active&&'checked'} aria-label="Afficher la catégorie ${cat.nom}" data-change="toggleCat" data-args="${args(cat._id)}" data-arg="checked">
+        ${catSwatch(cat,co,coD)}
         <span class="cn" title="${cat.nom}">${cat.nom}</span>
         ${isValCat(cat)&&html`<span class="cvb" title="Catégorie à valeurs : affichée seule">${cat.scale.length} val.</span>`}
         ${!co&&!isEmoCat(cat)&&!isValCat(cat)&&html`<span style="font-size:9px;color:#e74c3c" title="Couleur non reconnue: ${cat.couleur}. Cliquez ✏️ pour corriger.">⚠️</span>`}
         ${isColsFormat()&&!cat.srcCol&&html`<span style="font-size:9px;color:#e67e22" title="${srcWarning(cat)} Cliquez ✏️ pour choisir la colonne source.">⚠️</span>`}
-        <button class="cedit" onclick="startEditCat(${js(cat._id)})" title="Éditer nom/couleur/emoji/valeurs">✏️</button>`);
+        <button class="cedit" data-click="startEditCat" data-args="${args(cat._id)}" title="Éditer nom/couleur/emoji/valeurs">✏️</button>`);
       el.appendChild(row);
     }
   }
@@ -643,7 +704,7 @@ function addScaleRow(value=``,color=``,label=``){
   const box=document.getElementById(`edit-scale`);if(!box)return;
   if(!color){const last=box.querySelector(`.sv-row:last-child .sv-col`);color=last?toHex6(chroma(last.value).darken(0.6)):DEFAULT_SCALE[0][1];}
   const row=document.createElement(`div`);row.className=`sv-row`;
-  setHtml(row,html`<input type="text" class="sv-val" value="${value}" placeholder="Valeur"><input type="color" class="sv-col" value="${toHex6(color)}"><input type="text" class="sv-lab" value="${label}" placeholder="Libellé (optionnel)"><button class="sv-del" title="Supprimer cette valeur" onclick="this.parentElement.remove()">✕</button>`);
+  setHtml(row,html`<input type="text" class="sv-val" value="${value}" placeholder="Valeur" aria-label="Valeur"><input type="color" class="sv-col" value="${toHex6(color)}" aria-label="Couleur de la valeur"><input type="text" class="sv-lab" value="${label}" placeholder="Libellé (optionnel)" aria-label="Libellé de la valeur (optionnel)"><button class="sv-del" title="Supprimer cette valeur" data-click="removeScaleRow" data-arg="el">✕</button>`);
   box.appendChild(row);
 }
 function fillDefaultScale(){
@@ -680,8 +741,12 @@ async function saveCatEdit(catId){
   const selChip=document.querySelector('.col-chip.sel');
   const chosenHex=selChip?selChip.style.backgroundColor:(hexInput||null);
   // Convertir rgb(...) → hex si nécessaire
-  function rgbToHex(rgb){const m=rgb.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);if(!m)return rgb;return'#'+[m[1],m[2],m[3]].map(x=>parseInt(x).toString(16).padStart(2,'0')).join('');}
-  const finalColor=chosenHex?(chosenHex.startsWith('rgb')?rgbToHex(chosenHex):chosenHex):null;
+  function rgbToHex(rgb){
+    const m=rgb.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
+    if(!m)return rgb;
+    return'#'+[m[1],m[2],m[3]].map(x=>parseInt(x).toString(16).padStart(2,'0')).join('');
+  }
+  const finalColor=chosenHex?.startsWith('rgb')?rgbToHex(chosenHex):(chosenHex||null);
   // Chercher le nom de la couleur correspondant au hex
   const colName=Object.entries(NAMED).find(([,v])=>v===finalColor)?.[0]||finalColor||'';
   const emoji=document.getElementById('edit-emoji').value.trim();
@@ -771,7 +836,9 @@ function buildRegionFilter(){
   const current=sel.value;
   setHtml(sel,html`<option value="">— Toutes les régions —</option>`);
   [...regions.entries()].sort((a,b)=>a[0].localeCompare(b[0])).forEach(([nom])=>{
-    const o=document.createElement('option');o.value=nom;o.textContent=nom;if(nom===current)o.selected=true;sel.appendChild(o);
+    const o=document.createElement('option');
+    o.value=nom;o.textContent=nom;o.selected=nom===current;
+    sel.appendChild(o);
   });
 }
 
@@ -840,11 +907,13 @@ function highlightDept(){
 }
 
 // ── Liste départements ────────────────────────────────────
+const SPLIT_RANK={A:0.1,B:0.2};   // ordre des départements scindés : 64A, 64B après 64
 function sk(c){
-  if(c===`2A`)return 20.1;if(c===`2B`)return 20.2;
-  const n=parseInt(c,10);if(isNaN(n))return 999;
+  if(c===`2A`)return 20.1;
+  if(c===`2B`)return 20.2;
+  const n=parseInt(c,10);if(Number.isNaN(n))return 999;
   const s=String(c).slice(-1).toUpperCase();      // 64A → 64.1, 64B → 64.2
-  return n+(s===`A`?0.1:s===`B`?0.2:0);
+  return n+(SPLIT_RANK[s]||0);
 }
 function setF(f,btn){deptFilter=f;document.querySelectorAll('.fb').forEach(b=>b.classList.remove('on'));btn.classList.add('on');renderDepts();}
 
@@ -877,7 +946,7 @@ function renderDepts(){
         // Catégorie à valeurs : liste de choix de la valeur (— = département non affecté)
         const r=deptScaleEntry(d,cat);
         const bg=r?(r.entry?.color||UNKNOWN_VAL_COLOR):'#fff';
-        return html`<select class="cval" ${ro&&'disabled'} title="${cat.nom}${roTip}" style="background:${bg};color:${textOn(bg)}" onchange="setDeptValue(${js(d.code)},${js(cat._id)},this.value)">
+        return html`<select class="cval" ${ro&&'disabled'} aria-label="${cat.nom} – ${d.nom}" title="${cat.nom}${roTip}" style="background:${bg};color:${textOn(bg)}" data-change="setDeptValue" data-args="${args(d.code,cat._id)}" data-arg="value">
           <option value="">—</option>
           ${r&&!r.entry&&html`<option disabled selected>${fmtVal(r.raw)||'?'} – hors échelle</option>`}
           ${r&&r.entry&&!r.exact&&html`<option disabled selected>${fmtVal(r.raw)} → ${r.entry.value}</option>`}
@@ -886,13 +955,13 @@ function renderDepts(){
       }
       if(isEmoCat(cat)){
         if(ro)return html`<div class="cdot emo ro${on&&' on'}" title="${cat.nom}${roTip}">${cat.emoji}</div>`;
-        return html`<div class="cdot emo${on&&' on'}" title="${cat.nom}" onclick="toggleDeptCat(${js(d.code)},${js(cat._id)})">${cat.emoji}</div>`;
+        return html`<div class="cdot emo${on&&' on'}" title="${cat.nom}" data-click="toggleDeptCat" data-args="${args(d.code,cat._id)}">${cat.emoji}</div>`;
       }
       const co=col(cat.couleur)||NAMED.bleu;
       if(ro)return html`<div class="cdot ro" title="${cat.nom}${roTip}" style="background:${on?co:'#ddd'};border-color:${on?co:'#bbb'}"></div>`;
-      return html`<div class="cdot" title="${cat.nom}" style="background:${on?co:'#ddd'};border-color:${on?co:'#bbb'}" onclick="toggleDeptCat(${js(d.code)},${js(cat._id)})"></div>`;
+      return html`<div class="cdot" title="${cat.nom}" style="background:${on?co:'#ddd'};border-color:${on?co:'#bbb'}" data-click="toggleDeptCat" data-args="${args(d.code,cat._id)}"></div>`;
     });
-    setHtml(row,html`<input type="checkbox" class="dvis" ${d.visible&&'checked'} title="Visible/grisé" onchange="toggleVis(${js(d.code)},this.checked)"><span class="dc">${d.code}</span><span class="dn">${d.nom}</span><div class="dcs">${dots.length?dots:html`<span style="font-size:10px;color:#bbb">—</span>`}</div>`);
+    setHtml(row,html`<input type="checkbox" class="dvis" ${d.visible&&'checked'} title="Visible/grisé" aria-label="Visible : ${d.nom}" data-change="toggleVis" data-args="${args(d.code)}" data-arg="checked"><span class="dc">${d.code}</span><span class="dn">${d.nom}</span><div class="dcs">${dots.length?dots:html`<span style="font-size:10px;color:#bbb">—</span>`}</div>`);
     wrap.appendChild(row);
   }
 }
@@ -911,10 +980,9 @@ async function bulkDeptCat(add){
     }
   }
   if(!actions.length)return;
-  try{
-    // Envoyer par lots de 50
-    for(let i=0;i<actions.length;i+=50)await grist.docApi.applyUserActions(actions.slice(i,i+50));
-  }catch(e){console.warn('bulkDeptCat:',e.message);}
+  // Un seul envoi : tout ou rien, et un seul « Annuler » dans Grist
+  try{await grist.docApi.applyUserActions(actions);}
+  catch(e){console.warn('bulkDeptCat:',e.message);}
   await fetchAllTables();
 }
 
@@ -922,7 +990,8 @@ async function bulkVis(val){
   const list=getFilteredList();
   const actions=list.map(d=>['UpdateRecord',CFG.depts,d._id,{visible:val}]);
   if(!actions.length)return;
-  try{for(let i=0;i<actions.length;i+=50)await grist.docApi.applyUserActions(actions.slice(i,i+50));}
+  // Un seul envoi : tout ou rien, et un seul « Annuler » dans Grist
+  try{await grist.docApi.applyUserActions(actions);}
   catch(e){console.warn('bulkVis:',e.message);}
   await fetchAllTables();
 }
@@ -1017,6 +1086,14 @@ function updateModeButtons(){
   document.getElementById('mode-btns').style.display=avail.length>1?'flex':'none';
   if(!avail.includes(APP.mode))setMode(avail[0]||'categorie',false);
 }
+// Réglages de la barre d'outils et des panneaux (anciens gestionnaires inline de la page)
+function setUniqueColor(v){APP.uniqueColor=v;refresh();}
+function setChoroLow(v){APP.choroLow=v;refresh();}
+function setChoroHigh(v){APP.choroHigh=v;refresh();}
+function setUseCumul(on){APP.useCumul=on;document.getElementById('cumsw').style.opacity=on?'1':'0.3';refresh();}
+function setCumulColor(v){APP.cumulColor=v;document.getElementById('cumsw').style.background=v;refresh();}
+function onSearch(){renderDepts();highlightDept();}
+function onRegionChange(){renderDepts();runAsync(highlightRegion());highlightDept();}
 function tog(h){const b=h.nextElementSibling,a=h.querySelector('.arr');b.classList.toggle('closed');a.textContent=b.classList.contains('closed')?'▸':'▾';}
 
 // ── Fetch tables Grist ────────────────────────────────────
@@ -1055,6 +1132,12 @@ function cellFilled(v,valued){
   if(typeof v===`number`)return valued?Number.isFinite(v):v!==0;
   return true;
 }
+// Colonne source d'une catégorie (format en colonnes) : identifiant exact, sinon nom ou libellé approchant
+function resolveSrcCol(name,colIds,lookup){
+  if(!name)return null;
+  if(colIds.includes(name))return name;
+  return lookup.get(normColName(name))||null;
+}
 function loadWideData(w,meta){
   const colsMeta=meta[CFG.wide]||{};
   const colIds=Object.keys(w).filter(k=>k!==`id`&&k!==`manualSort`&&!k.startsWith(`gristHelper_`));
@@ -1072,7 +1155,7 @@ function loadWideData(w,meta){
     const lab=colsMeta[c]?.label;if(lab&&!lookup.has(normColName(lab)))lookup.set(normColName(lab),c);
   }
   for(const cat of APP.cats){
-    const src=cat.colonne?(colIds.includes(cat.colonne)?cat.colonne:lookup.get(normColName(cat.colonne))||null):null;
+    const src=resolveSrcCol(cat.colonne,colIds,lookup);
     cat.srcCol=src&&src!==deptCol?src:null;
   }
   if(!deptCol)return;
@@ -1090,7 +1173,8 @@ function loadWideData(w,meta){
       if(!cellFilled(raw,isValCat(cat)))continue;
       if(!d.catIds.includes(cat._id))d.catIds.push(cat._id);
       // Liste de choix (['L', ...]) : valeurs jointes
-      d.catVals[cat._id]=Array.isArray(raw)?(raw[0]===`L`?raw.slice(1):raw).join(`, `):raw;
+      const items=listItems(raw);
+      d.catVals[cat._id]=items?items.join(`, `):raw;
     }
   }
 }
@@ -1173,7 +1257,7 @@ async function fetchAllTables(){
 
   updateModeButtons();
   buildRegionFilter();
-  highlightRegion();
+  runAsync(highlightRegion());   // contours chargés en arrière-plan : ne retarde pas la liste
   renderCats();
   renderDepts();
   // Redessine les contours si la table passe de 64 à 64A/64B (ou inversement), idem pour 76
@@ -1197,18 +1281,30 @@ async function boot(){
   grist.ready({requiredAccess:'full'});
 
   let optionsLoaded=false;
-  grist.onOptions(async(opts)=>{
+  // Rappels synchrones : Grist n'attend pas de promesse, les erreurs passent par runAsync
+  grist.onOptions(opts=>{
     if(opts&&Object.keys(opts).length>0)loadConfig(opts);
     optionsLoaded=true;
-    await fetchAllTables();
+    runAsync(fetchAllTables());
   });
-  setTimeout(async()=>{if(!optionsLoaded){optionsLoaded=true;await fetchAllTables();}},2000);
+  setTimeout(()=>{if(!optionsLoaded){optionsLoaded=true;runAsync(fetchAllTables());}},2000);
 
-  grist.onRecords(async()=>fetchAllTables());
-  grist.onRecord(async()=>fetchAllTables());
+  grist.onRecords(()=>runAsync(fetchAllTables()));
+  grist.onRecord(()=>runAsync(fetchAllTables()));
 
   setTimeout(()=>{mainMap.invalidateSize();for(const m of Object.values(mMaps))m.invalidateSize();},400);
 }
 
-new ResizeObserver(()=>{if(mainMap)mainMap.invalidateSize();for(const m of Object.values(mMaps))m.invalidateSize();}).observe(document.getElementById('mp'));
-window.addEventListener('DOMContentLoaded',boot);
+new ResizeObserver(()=>{
+  if(mainMap)mainMap.invalidateSize();
+  for(const m of Object.values(mMaps))m.invalidateSize();
+}).observe(document.getElementById('mp'));
+// Liste blanche des actions déclenchables depuis la page (data-click, data-change, data-input, data-keydown)
+const ACTIONS={
+  addCat,addScaleRow,bulkVis,cancelEdit,clearChipSelection,closeModal,fillDefaultScale,
+  onCfgFormatChange,onCfgTableChange,onCfgWideChange,onRegionChange,onSearch,pickColor,removeScaleRow,
+  saveCatEdit,saveConfig,setChoroHigh,setChoroLow,setCumulColor,setDeptValue,setF,setMode,setUniqueColor,
+  setUseCumul,showConfig,showGuide,startEditCat,tog,toggleCat,toggleCodes,toggleDeptCat,toggleVis,
+};
+bindActions(ACTIONS);
+window.addEventListener('DOMContentLoaded',()=>runAsync(boot()));

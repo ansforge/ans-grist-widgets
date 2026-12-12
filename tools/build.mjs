@@ -15,10 +15,12 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { minify } from 'terser';
+import * as acorn from 'acorn';
+import * as walk from 'acorn-walk';
 
 /**
- * Minifie le code du widget. Les noms globaux sont conservés (toplevel: false) : les gestionnaires
- * inline de la page (onclick="setMode('unique')", html`… onclick="toggleCat(…)"`) les appellent par leur nom.
+ * Minifie le code du widget. Les noms globaux sont conservés (toplevel: false) : la liste blanche ACTIONS
+ * et les sondes de test les désignent par leur nom.
  * @param {string} code
  * @returns {Promise<string>}
  */
@@ -42,30 +44,44 @@ export const sri = (buf) => `sha384-${createHash('sha384').update(buf).digest('b
  * Échoue si la balise attendue est absente ou présente plusieurs fois.
  */
 export function rewriteHtml(htmlText, srcName, minName, integrity) {
-  const tag = new RegExp(`<script src="assets/${srcName.replace(/\./g, '\\.')}"></script>`, 'g');
+  const tag = new RegExp(`<script src="assets/${srcName.replaceAll('.', '\\.')}"></script>`, 'g');
   const n = (htmlText.match(tag) || []).length;
   if (n !== 1) throw new Error(`balise <script src="assets/${srcName}"></script> trouvée ${n} fois (1 attendue)`);
   return htmlText.replace(tag, `<script src="assets/${minName}" integrity="${integrity}"></script>`);
 }
 
 /**
- * Noms appelés par les gestionnaires inline (onclick="nom(…)") de la page et du script :
- * ils doivent rester des noms globaux après minification.
+ * Actions déclarées par la page et les gabarits du script : data-click="nom", data-change="nom"…
+ * (voir « Actions de l'interface » dans le code des widgets).
  */
-export function inlineHandlerNames(...texts) {
+export function actionNames(...texts) {
   const names = new Set();
-  const re = /\bon[a-z]+="\s*(?:if\([^)]*\)\s*)?([A-Za-z_$][\w$]*)\s*\(/g;
+  const re = /\bdata-(?:click|change|input|keydown)="([A-Za-z_$][\w$]*)"/g;
   for (const t of texts) for (let m; (m = re.exec(t));) names.add(m[1]);
   return [...names];
 }
 
+/** Clés de l'objet littéral `const ACTIONS = {…}` (liste blanche des actions) d'un code JavaScript. */
+export function whitelistedActions(code) {
+  const ast = acorn.parse(code, { ecmaVersion: 'latest', sourceType: 'script' });
+  const keys = new Set();
+  walk.simple(ast, {
+    VariableDeclarator(n) {
+      if (n.id.type === 'Identifier' && n.id.name === 'ACTIONS' && n.init?.type === 'ObjectExpression') {
+        for (const p of n.init.properties) if (p.type === 'Property') keys.add(p.key.name ?? p.key.value);
+      }
+    },
+  });
+  return keys;
+}
+
 /**
- * Noms appelés par les gestionnaires inline de la page et des gabarits du code minifié (sans commentaires,
- * qui peuvent citer des exemples) mais non déclarés globalement dans le code minifié.
+ * Actions utilisées par la page et les gabarits du code minifié (sans commentaires, qui peuvent citer
+ * des exemples) mais absentes de la liste blanche ACTIONS : leur clic ne ferait rien.
  */
 export function missingHandlers(htmlText, min) {
-  const declared = (n) => new RegExp(`(?:function\\s+${n}\\s*\\(|(?:^|[,;{}\\s])${n}\\s*=)`).test(min);
-  return inlineHandlerNames(htmlText, min).filter((n) => !declared(n));
+  const allowed = whitelistedActions(min);
+  return actionNames(htmlText, min).filter((n) => !allowed.has(n));
 }
 
 async function main(dir = 'carte-france') {
@@ -75,9 +91,9 @@ async function main(dir = 'carte-france') {
   const htmlText = readFileSync(htmlPath, 'utf8');
 
   const min = await minifyWidget(code);
-  // Garde-fou : chaque fonction appelée depuis un gestionnaire inline existe toujours sous son nom
+  // Garde-fou : chaque action de la page (data-click…) figure dans la liste blanche ACTIONS du code minifié
   const lost = missingHandlers(htmlText, min);
-  if (lost.length) throw new Error(`noms appelés par des gestionnaires inline absents du code minifié : ${lost.join(', ')}`);
+  if (lost.length) throw new Error(`actions de la page absentes de la liste blanche ACTIONS : ${lost.join(', ')}`);
 
   const buf = Buffer.from(min, 'utf8');
   writeFileSync(minPath, buf);
