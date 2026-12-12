@@ -64,14 +64,21 @@ const $=id=>document.getElementById(id);
 // ── État ──────────────────────────────────────────────────
 // META.cols[table] = [{id, label, type, display}] dans l'ordre des colonnes de Grist
 //   display : colonne d'aide de Grist qui contient la valeur affichée d'une référence (gristHelper_Display…)
-const META={tables:[],cols:{},hasModelTable:false};
+// emailCol : null si la table des modèles n'a pas de colonne email, sinon {trigger} (remplie automatiquement ?)
+const META={tables:[],cols:{},hasModelTable:false,emailCol:null};
 // joins : [{table, left:'Table.colonne', right:'colonne'}] ; chaque table jointe se rattache à une table déjà choisie
 // cols  : {table: [colonnes]} colonnes exportées ; table absente = toutes les colonnes
 const ST={base:``,joins:[],cols:{},joinType:`left`,format:`excel`,safe:true};
 // Modèles d'export : une ligne par modèle dans la table MODEL_TABLE (créée au premier enregistrement)
 const MODEL_TABLE=`Modeles_export`;
 const MODEL_COLS=[`nom`,`tables`,`jointures`,`colonnes`,`options`];
-let MODELS=[];             // [{id, nom, tables, jointures, colonnes, options}] (textes bruts de la table)
+// Propriétaire du modèle : l'API des widgets ne donne pas l'e-mail de l'utilisateur, c'est Grist qui le
+// renseigne à la création de la ligne (formule d'initialisation user.Email, « appliquer aux nouvelles lignes »).
+// Ligne sans e-mail = modèle commun (saisi à la main, proposé à tous).
+// Le filtrage « chacun ne voit que ses modèles et les modèles communs » relève des règles d'accès (voir README).
+const EMAIL_COL=`email`;
+const EMAIL_COL_INFO={type:`Text`,isFormula:false,formula:`user.Email`,recalcWhen:0};
+let MODELS=[];             // [{id, nom, tables, jointures, colonnes, options, email}] (textes bruts de la table)
 let currentModelId=null;   // modèle chargé (null = configuration libre)
 let modelCols=[];          // colonnes présentes dans la table des modèles
 const openCols=new Set();  // tables dont la liste de colonnes est dépliée
@@ -102,9 +109,20 @@ async function loadMeta(){
   for(const list of Object.values(cols))list.sort((a,b)=>a.pos-b.pos);
   META.cols=cols;
   META.hasModelTable=Object.values(tableOf).includes(MODEL_TABLE);
+  const e=(c.id||[]).findIndex((_,i)=>tableOf[c.parentId[i]]===MODEL_TABLE&&c.colId[i]===EMAIL_COL);
+  META.emailCol=e<0?null:{trigger:isEmailTrigger(c,e)};
   META.tables=Object.values(tableOf)
     .filter(id=>!id.startsWith(`_grist`)&&!id.startsWith(`GristHidden`)&&id!==MODEL_TABLE)
     .sort((a,b)=>a.localeCompare(b,`fr`));
+}
+// Colonne email remplie par Grist à la création de la ligne seulement : colonne de données (pas une formule),
+// formule d'initialisation user.Email, sans recalcul ultérieur (sinon l'e-mail changerait à chaque modification)
+function isEmailTrigger(c,i){
+  const deps=c.recalcDeps?.[i];
+  return !c.isFormula?.[i]
+    &&String(c.formula?.[i]??``).trim()===`user.Email`
+    &&!c.recalcWhen?.[i]
+    &&(!Array.isArray(deps)||deps.length<=1);           // null ou ['L'] : aucune dépendance
 }
 const colsOf=table=>META.cols[table]||[];
 const colInfo=(table,id)=>colsOf(table).find(c=>c.id===id)||null;
@@ -327,15 +345,38 @@ async function loadModels(){
   if(!META.hasModelTable)return;
   const t=await grist.docApi.fetchTable(MODEL_TABLE);
   modelCols=Object.keys(t);
-  MODELS=(t.id||[]).map((id,i)=>({id,...Object.fromEntries(MODEL_COLS.map(c=>[c,t[c]?.[i]??``]))}))
+  MODELS=(t.id||[]).map((id,i)=>({id,...Object.fromEntries([...MODEL_COLS,EMAIL_COL].map(c=>[c,t[c]?.[i]??``]))}))
     .filter(m=>String(m.nom).trim())
     .sort((a,b)=>String(a.nom).localeCompare(String(b.nom),`fr`));
   if(currentModelId!==null&&!MODELS.some(m=>m.id===currentModelId))currentModelId=null;
 }
+// Modèle commun : ligne sans e-mail, saisie à la main dans la table pour être proposée à tous.
+// Il se gère dans la table : le widget le charge mais ne le modifie ni ne le supprime.
+const isCommon=m=>!String(m?.email??``).trim();
 function renderModels(){
-  setHtml($(`model`),optionsHtml(MODELS.map(m=>({value:String(m.id),label:String(m.nom)})),currentModelId===null?``:String(currentModelId),MODELS.length?`— aucun (configuration libre) —`:`— aucun modèle enregistré —`));
-  $(`model-del`).disabled=currentModelId===null;
+  setHtml($(`model`),modelOptionsHtml());
+  const cur=MODELS.find(m=>m.id===currentModelId);
+  const del=$(`model-del`);
+  del.disabled=!cur||isCommon(cur);
+  del.title=cur&&isCommon(cur)?`Modèle commun : il se gère dans la table ${MODEL_TABLE}`:``;
   resetDelete();
+  const warn=emailWarning(),w=$(`model-warn`);
+  w.textContent=warn;w.style.display=warn?`block`:`none`;
+}
+// Liste déroulante : modèles personnels puis modèles communs
+function modelOptionsHtml(){
+  const cur=currentModelId===null?``:String(currentModelId);
+  const option=m=>optionHtml(String(m.id),String(m.nom),String(m.id)===cur);
+  const group=(label,list)=>list.length?html`<optgroup label="${label}">${list.map(option)}</optgroup>`:``;
+  const first=optionHtml(``,MODELS.length?`— aucun (configuration libre) —`:`— aucun modèle enregistré —`,cur===``);
+  return html`${first}${group(`Modèles personnels`,MODELS.filter(m=>!isCommon(m)))}${group(`Modèles communs`,MODELS.filter(isCommon))}`;
+}
+// Avertissement sur l'attribution des modèles (vide si tout est en ordre)
+function emailWarning(){
+  if(!META.hasModelTable)return ``;
+  if(!META.emailCol)return MODELS.length?`La colonne ${EMAIL_COL} sera ajoutée à la table ${MODEL_TABLE} au prochain enregistrement : les modèles existants, sans e-mail, deviendront des modèles communs, proposés à tous.`:``;
+  if(!META.emailCol.trigger)return `La colonne ${EMAIL_COL} de ${MODEL_TABLE} n'est pas remplie automatiquement : dans Grist, lui donner la formule d'initialisation user.Email, appliquée aux nouvelles lignes uniquement. Sinon, les modèles enregistrés deviennent des modèles communs.`;
+  return ``;
 }
 function applyModel(v){
   catMsg(``);
@@ -355,17 +396,21 @@ async function saveModel(){
   const nom=$(`model-name`).value.trim();
   if(!nom){catMsg(`Saisissez un nom de modèle.`,`err`);return;}
   const err=configError();if(err){catMsg(err,`err`);return;}
+  const same=MODELS.find(m=>String(m.nom).trim().toLowerCase()===nom.toLowerCase());
+  if(same&&isCommon(same)){catMsg(`« ${same.nom} » est un modèle commun : il se modifie dans la table ${MODEL_TABLE}. Choisissez un autre nom pour enregistrer un modèle personnel.`,`err`);return;}
   const fields={nom,...serializeModel()};
   const actions=[];
   if(!META.hasModelTable)actions.push([`AddTable`,MODEL_TABLE,MODEL_COLS.map(id=>({id,type:`Text`}))]);
   else for(const c of MODEL_COLS)if(!modelCols.includes(c))actions.push([`AddColumn`,MODEL_TABLE,c,{type:`Text`}]);
-  const same=MODELS.find(m=>String(m.nom).trim().toLowerCase()===nom.toLowerCase());
+  // e-mail du propriétaire : jamais écrit par le widget, Grist le renseigne à la création de la ligne
+  if(!META.emailCol)actions.push([`AddColumn`,MODEL_TABLE,EMAIL_COL,EMAIL_COL_INFO]);
   if(same)actions.push([`UpdateRecord`,MODEL_TABLE,same.id,fields]);
   else actions.push([`AddRecord`,MODEL_TABLE,null,fields]);
   let res;
   try{res=await grist.docApi.applyUserActions(actions);}
   catch(e){catMsg(`Enregistrement impossible : ${e.message}`,`err`);return;}
   META.hasModelTable=true;
+  META.emailCol??={trigger:true};
   currentModelId=same?same.id:res?.retValues?.[actions.length-1]??null;
   await loadModels();
   renderModels();
@@ -375,7 +420,7 @@ async function saveModel(){
 let deleteArmed=null;
 function resetDelete(){clearTimeout(deleteArmed);deleteArmed=null;$(`model-del`).textContent=`🗑 Supprimer`;}
 async function deleteModel(){
-  const m=MODELS.find(x=>x.id===currentModelId);if(!m)return;
+  const m=MODELS.find(x=>x.id===currentModelId);if(!m||isCommon(m))return;
   if(!deleteArmed){
     $(`model-del`).textContent=`Confirmer la suppression ?`;
     deleteArmed=setTimeout(resetDelete,4000);

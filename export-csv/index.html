@@ -92,6 +92,7 @@
           <code>jointures</code> = <code>Table2: Table1.colonne = colonne</code> ;
           <code>colonnes</code> = <code>Table1: col1, col2; Table2: *</code> (<code>*</code> = toutes) ;
           <code>options</code> = <code>jointure=gauche; format=excel; neutraliser=oui</code>.</li>
+        <li><b>Modèles personnels et communs</b> : la colonne <code>email</code> reçoit automatiquement l'e-mail de la personne qui crée le modèle (modèle personnel). Une ligne sans e-mail, saisie dans la table, est un <b>modèle commun</b> proposé à tous ; il se charge depuis le widget mais se modifie dans la table. Pour que chacun ne voie que ses modèles et les modèles communs, le propriétaire du document ajoute les règles d'accès décrites dans le README du widget (le widget seul ne peut pas l'imposer).</li>
         <li>Le fichier est produit dans le navigateur : aucune donnée n'est envoyée ailleurs. Le widget n'écrit que dans la table des modèles.</li>
       </ul>
     </div>
@@ -106,6 +107,7 @@
         <button class="sbtn danger" id="model-del" data-click="deleteModel" disabled>🗑 Supprimer</button>
       </div>
       <div id="model-msg" class="msg" style="display:none"></div>
+      <div id="model-warn" class="msg err" style="display:none"></div>
     </section>
 
     <section class="card">
