@@ -53,7 +53,7 @@ function parseScale(raw){
   }
   return out;
 }
-function serializeScale(scale){return scale.map(s=>`${s.value}=${s.couleur}${s.label?` ${s.label}`:``}`).join(`; `);}
+function serializeScale(scale){return scale.map(s=>`${s.value}=${s.couleur}`+(s.label?' '+s.label:'')).join('; ');}
 function isValCat(c){return (c.scale||[]).length>0;}
 // Niveau d'échelle correspondant à une valeur :
 //  - correspondance exacte d'abord (valeurs texte ou numériques) ;
@@ -136,7 +136,7 @@ function bindActions(actions){
       const el=e.target instanceof Element?e.target.closest(`[data-${type}]`):null;
       if(!el||(type===`keydown`&&e.key!==`Enter`))return;
       const name=el.getAttribute(`data-${type}`);
-      const fn=Object.prototype.hasOwnProperty.call(actions,name)?actions[name]:null;
+      const fn=Object.hasOwn(actions,name)?actions[name]:null;
       if(typeof fn!==`function`){console.warn(`Action inconnue : ${name}`);return;}
       let list;
       try{list=el.dataset.args?JSON.parse(el.dataset.args):[];}catch(_){console.warn(`data-args invalide :`,el.dataset.args);return;}
@@ -372,7 +372,7 @@ function labelHtml(code){
   const emos=deptEmojis(code);
   if(!APP.showCodes&&!emos.length)return ``;
   // Emojis séparés par un espace : la jointure se fait sur le texte brut, échappé ensuite par html`…`
-  return String(html`<span>${APP.showCodes&&html`<span>${code}</span>`}${emos.length>0&&html`<span class="demo">${emos.join(` `)}</span>`}</span>`);
+  return String(html`<span>${APP.showCodes&&html`<span>${code}</span>`}${emos.length>0&&html`<span class="demo">${emos.join(' ')}</span>`}</span>`);
 }
 function makeLabelItem(latlng,code,mini){
   const marker=L.marker(latlng,{icon:L.divIcon({className:mini?`dlabel mini`:`dlabel`,html:``,iconSize:null}),interactive:false,keyboard:false});
@@ -514,8 +514,10 @@ function makeOnEach(){
         const catText=c=>{
           if(!isValCat(c))return (isEmoCat(c)?c.emoji+' ':'')+c.nom;
           const r=deptScaleEntry(d,c);
-          const lvl=r.entry?`${r.exact?``:`${fmtVal(r.raw)} → `}${r.entry.value}${r.entry.label?` (${r.entry.label})`:``}`:``;
-          return `${c.nom} : ${lvl||`${fmtVal(r.raw)||`non renseignée`} (hors échelle)`}`;
+          if(!r.entry)return `${c.nom} : ${fmtVal(r.raw)||'non renseignée'} (hors échelle)`;
+          const from=r.exact?'':fmtVal(r.raw)+' → ';                    // valeur brute si rattachée par intervalle
+          const label=r.entry.label?' ('+r.entry.label+')':'';
+          return `${c.nom} : ${from}${r.entry.value}${label}`;
         };
         const cats=d?shownCats().filter(c=>d.catIds.includes(c._id)).map(catText).join(', '):'';
         const tip=document.getElementById('tip');
@@ -658,7 +660,7 @@ function renderCats(){
           <label for="edit-src">Colonne source :</label> <select id="edit-src" style="flex:1;min-width:0;font-size:11px">
             <option value="">— aucune —</option>
             ${cat.colonne&&!cat.srcCol&&html`<option value="${cat.colonne}" selected>${cat.colonne} (introuvable)</option>`}
-            ${APP.wideCols.filter(c=>c.id!==APP.wideDeptCol).map(c=>html`<option value="${c.id}" ${c.id===cat.srcCol&&'selected'}>${c.label}${c.label!==c.id&&` (${c.id})`}</option>`)}
+            ${APP.wideCols.filter(c=>c.id!==APP.wideDeptCol).map(c=>html`<option value="${c.id}" ${c.id===cat.srcCol&&'selected'}>${c.label}${c.label!==c.id&&' ('+c.id+')'}</option>`)}
           </select>
         </div>`}
         <div class="sv-box">
@@ -694,7 +696,8 @@ function renderCats(){
 // Pastille d'une catégorie à valeurs : bandes des couleurs de l'échelle
 function scaleGradient(scale){
   const n=scale.length;
-  return `linear-gradient(to right,${scale.map((s,i)=>`${s.color||UNKNOWN_VAL_COLOR} ${i*100/n}% ${(i+1)*100/n}%`).join(`,`)})`;
+  const stops=scale.map((s,i)=>(s.color||UNKNOWN_VAL_COLOR)+' '+(i*100/n)+'% '+((i+1)*100/n)+'%');
+  return `linear-gradient(to right,${stops.join(',')})`;
 }
 // Éditeur d'échelle (formulaire d'édition d'une catégorie)
 function toHex6(c){try{return chroma(c).hex(`rgb`);}catch(_){return UNKNOWN_VAL_COLOR;}}
@@ -734,18 +737,18 @@ function srcWarning(cat){
 function startEditCat(catId){editingCatId=catId;renderCats();}
 function cancelEdit(){editingCatId=null;renderCats();}
 
+// « rgb(r, g, b) » (couleur lue dans le style d'une pastille) → « #rrggbb » ; autre texte renvoyé tel quel
+function rgbToHex(rgb){
+  const m=rgb.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
+  if(!m)return rgb;
+  return'#'+[m[1],m[2],m[3]].map(x=>Number.parseInt(x,10).toString(16).padStart(2,'0')).join('');
+}
 async function saveCatEdit(catId){
   const name=document.getElementById('edit-cat-name').value.trim();
   const hexInput=document.getElementById('edit-hex').value.trim();
   // Chercher si une chip est sélectionnée
   const selChip=document.querySelector('.col-chip.sel');
   const chosenHex=selChip?selChip.style.backgroundColor:(hexInput||null);
-  // Convertir rgb(...) → hex si nécessaire
-  function rgbToHex(rgb){
-    const m=rgb.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
-    if(!m)return rgb;
-    return'#'+[m[1],m[2],m[3]].map(x=>parseInt(x).toString(16).padStart(2,'0')).join('');
-  }
   const finalColor=chosenHex?.startsWith('rgb')?rgbToHex(chosenHex):(chosenHex||null);
   // Chercher le nom de la couleur correspondant au hex
   const colName=Object.entries(NAMED).find(([,v])=>v===finalColor)?.[0]||finalColor||'';
@@ -911,7 +914,7 @@ const SPLIT_RANK={A:0.1,B:0.2};   // ordre des départements scindés : 64A, 64B
 function sk(c){
   if(c===`2A`)return 20.1;
   if(c===`2B`)return 20.2;
-  const n=parseInt(c,10);if(Number.isNaN(n))return 999;
+  const n=Number.parseInt(c,10);if(Number.isNaN(n))return 999;
   const s=String(c).slice(-1).toUpperCase();      // 64A → 64.1, 64B → 64.2
   return n+(SPLIT_RANK[s]||0);
 }
@@ -950,7 +953,7 @@ function renderDepts(){
           <option value="">—</option>
           ${r&&!r.entry&&html`<option disabled selected>${fmtVal(r.raw)||'?'} – hors échelle</option>`}
           ${r&&r.entry&&!r.exact&&html`<option disabled selected>${fmtVal(r.raw)} → ${r.entry.value}</option>`}
-          ${cat.scale.map(s=>html`<option value="${s.value}" ${r?.exact&&r.entry===s&&'selected'}>${s.value}${s.label&&` – ${s.label}`}</option>`)}
+          ${cat.scale.map(s=>html`<option value="${s.value}" ${r?.exact&&r.entry===s&&'selected'}>${s.value}${s.label&&' – '+s.label}</option>`)}
         </select>`;
       }
       if(isEmoCat(cat)){
@@ -976,7 +979,7 @@ async function bulkDeptCat(add){
     for(const cat of activeCats){
       const exists=Object.entries(APP.dcRows).find(([,v])=>v.dept_id===d._id&&v.cat_id===cat._id);
       if(add&&!exists){const rec={};rec[CFG.colDept]=d._id;rec[CFG.colCat]=cat._id;actions.push(['AddRecord',CFG.dc,null,rec]);}
-      if(!add&&exists)actions.push(['RemoveRecord',CFG.dc,parseInt(exists[0])]);
+      if(!add&&exists)actions.push(['RemoveRecord',CFG.dc,Number.parseInt(exists[0],10)]);
     }
   }
   if(!actions.length)return;
@@ -1030,8 +1033,8 @@ async function setDeptValue(code,catId,value){
   const n=Number(String(value).replace(',','.'));
   const stored=value!==''&&Number.isFinite(n)?n:value;
   if(existing){
-    if(value==='')actions.push(['RemoveRecord',CFG.dc,parseInt(existing[0])]);
-    else actions.push(['UpdateRecord',CFG.dc,parseInt(existing[0]),{[colV]:stored}]);
+    if(value==='')actions.push(['RemoveRecord',CFG.dc,Number.parseInt(existing[0],10)]);
+    else actions.push(['UpdateRecord',CFG.dc,Number.parseInt(existing[0],10),{[colV]:stored}]);
   }else if(value!==''){
     actions.push(['AddRecord',CFG.dc,null,{[CFG.colDept]:deptRowId,[CFG.colCat]:catId,[colV]:stored}]);
   }
@@ -1051,7 +1054,7 @@ async function toggleDeptCat(code,catId){
   const deptRowId=APP.deptRowId[code];if(!deptRowId)return;
   const existing=Object.entries(APP.dcRows).find(([,v])=>v.dept_id===deptRowId&&v.cat_id===catId);
   try{
-    if(existing){await grist.docApi.applyUserActions([['RemoveRecord',CFG.dc,parseInt(existing[0])]]);}
+    if(existing){await grist.docApi.applyUserActions([['RemoveRecord',CFG.dc,Number.parseInt(existing[0],10)]]);}
     else{const rec={};rec[CFG.colDept]=deptRowId;rec[CFG.colCat]=catId;await grist.docApi.applyUserActions([['AddRecord',CFG.dc,null,rec]]);}
   }catch(e){console.warn('toggleDeptCat:',e.message);}
   await fetchAllTables();

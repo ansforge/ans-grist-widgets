@@ -1,7 +1,7 @@
 // Tests du contrôle tools/check-html.mjs — node --test tools/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkSource, inlineScripts, checkPage } from './check-html.mjs';
+import { checkSource, inlineScripts, checkPage, inlineHandlers } from './check-html.mjs';
 
 const rules = (code) => checkSource(code).map((i) => i.rule);
 
@@ -40,6 +40,19 @@ test('R4 : gestionnaire inline interdit dans un gabarit (CSP sans unsafe-inline)
   assert.deepEqual(rules('html`<div class="a" onclick="g()"></div>`;'), ['R4']);
   assert.deepEqual(rules('html`<img src="x.png" onerror="g()">`;'), ['R4']);
   assert.deepEqual(rules('html`<div data-click="g" data-args="${args(a)}" title="onclick=x"></div>`;'), []);
+});
+
+test('détection des gestionnaires inline, attribut par attribut', () => {
+  const names = (t) => inlineHandlers(t).map((h) => h.name);
+  assert.deepEqual(names('<button onclick="x">'), ['onclick']);
+  assert.deepEqual(names('<IMG SRC=x ONERROR=alert(1)>'), ['ONERROR']);                 // casse ignorée
+  assert.deepEqual(names('<p title="a > b" onclick="f()">'), ['onclick']);               // > dans une valeur
+  assert.deepEqual(names('<p title=\'x\' onload = 1>'), ['onload']);                     // espaces autour de =
+  assert.deepEqual(names('<p data-onclick="x" title="onclick=1" value=onclick>'), []);   // pas des gestionnaires
+  assert.deepEqual(names('<p b= onclick=1>'), []);                                       // valeur sans guillemets de b
+  assert.deepEqual(names('<p onclick><p on=1>'), []);                                    // sans valeur ; « on » seul
+  assert.deepEqual(names('<p onclick-x=1 onerror=2>'), ['onerror']);
+  assert.deepEqual(inlineHandlers('ab\n<i onclick=1>').map((h) => h.index), [3]);       // position de la balise
 });
 
 test('R8 : page avec CSP stricte, sans gestionnaire ni script inline', () => {

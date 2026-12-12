@@ -24,7 +24,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci --no-audit --no-fund
+      # --ignore-scripts : aucun script d'installation des paquets n'est exécuté (aucune dépendance n'en a besoin)
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       # Contrôle de l'échappement sur la source, avant toute publication
       - run: npm run check
       # Pour chaque widget : <widget>.js → <widget>.min.js + empreinte SRI ; index.html réécrit pour la charger
