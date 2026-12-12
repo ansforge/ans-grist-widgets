@@ -5,11 +5,12 @@
 
 // ── Sécurité : construction du HTML ───────────────────────
 // Tout HTML est construit avec le gabarit html`…` : chaque ${valeur} y est échappée
-// automatiquement, sauf ce qui a déjà été produit par html`…` ou js().
+// automatiquement, sauf ce qui a déjà été produit par html`…`.
 //   - tableau de html`…`  → concaténé (ne pas faire .join(), qui produirait du texte échappé)
 //   - null / undefined / false → rien
-//   - argument de gestionnaire inline (onclick="f(${…})") → toujours js(valeur)
 //   - insertion dans la page → setHtml(element, html`…`) ; jamais .innerHTML directement
+//   - aucun gestionnaire inline (onclick="…") : la CSP de la page les bloque (pas de 'unsafe-inline'
+//     dans script-src) ; utiliser data-click / data-change… (voir « Actions de l'interface »)
 // Règles vérifiées automatiquement : node tools/check-html.mjs (voir tools/README.md).
 class SafeHtml{constructor(s){this.s=s;}toString(){return this.s;}}
 function escHtml(s){return String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));}
@@ -24,10 +25,39 @@ function html(strings,...vals){
   for(let i=0;i<vals.length;i++)out+=htmlPart(vals[i])+strings[i+1];
   return new SafeHtml(out);
 }
-function js(v){return new SafeHtml(escHtml(JSON.stringify(v??null)));}
 function setHtml(el,h){
   if(!(h instanceof SafeHtml))throw new TypeError(`setHtml attend un gabarit html\`…\``);
   el.innerHTML=h.s;
+}
+
+// ── Actions de l'interface ────────────────────────────────
+// Les éléments désignent l'action à exécuter, sans code JavaScript dans la page :
+//   <button data-click="setMode" data-args='["unique"]'>   → setMode("unique")
+//   <select data-change="setBase" data-arg="value">         → setBase(valeur de la liste)
+//   data-args : arguments fixes (tableau JSON) ; dans un gabarit : data-args="${args(a, b)}"
+//   data-arg  : ajoute en dernier argument "value" (valeur), "checked" (case cochée) ou "el" (l'élément)
+//   data-keydown : déclenché par la touche Entrée
+// Seules les fonctions de la liste blanche ACTIONS (en fin de fichier) peuvent être appelées.
+function args(...v){return JSON.stringify(v);}
+// Promesse lancée sans attendre son résultat (action, rafraîchissement…) : ses erreurs sont
+// journalisées au lieu de finir en rejet non géré. Accepte aussi une valeur non-promesse.
+function runAsync(p){Promise.resolve(p).catch(e=>console.error(e));}
+function bindActions(actions){
+  for(const type of [`click`,`change`,`input`,`keydown`]){
+    document.addEventListener(type,e=>{
+      const el=e.target instanceof Element?e.target.closest(`[data-${type}]`):null;
+      if(!el||(type===`keydown`&&e.key!==`Enter`))return;
+      const name=el.getAttribute(`data-${type}`);
+      const fn=Object.prototype.hasOwnProperty.call(actions,name)?actions[name]:null;
+      if(typeof fn!==`function`){console.warn(`Action inconnue : ${name}`);return;}
+      let list;
+      try{list=el.dataset.args?JSON.parse(el.dataset.args):[];}catch(_){console.warn(`data-args invalide :`,el.dataset.args);return;}
+      if(!Array.isArray(list))return;
+      const a=el.dataset.arg;
+      if(a===`value`)list.push(el.value);else if(a===`checked`)list.push(el.checked);else if(a===`el`)list.push(el);
+      runAsync(fn(...list));
+    });
+  }
 }
 const $=id=>document.getElementById(id);
 
@@ -79,23 +109,49 @@ async function loadMeta(){
 const colsOf=table=>META.cols[table]||[];
 const colInfo=(table,id)=>colsOf(table).find(c=>c.id===id)||null;
 const colLabel=(table,id)=>id===`id`?`id (identifiant de ligne)`:(colInfo(table,id)?.label||id);
-const refTarget=type=>/^Ref:/.test(type)?type.slice(4):null;
+// Référence simple « Ref:Table » (pas RefList) ; type absent toléré
+const isRef=type=>String(type??``).startsWith(`Ref:`);
+const refTarget=type=>isRef(type)?type.slice(4):null;
 
 // ── Jointures proposées par défaut ────────────────────────
 // 1. la table jointe a une référence vers une table déjà choisie  → choisie.id = jointe.référence
 // 2. une table déjà choisie a une référence vers la table jointe  → choisie.référence = jointe.id
 // 3. colonne de même identifiant des deux côtés
 function suggestJoin(table,earlier){
-  for(const c of colsOf(table)){const t=refTarget(c.type);if(t&&earlier.includes(t))return{left:`${t}.id`,right:c.id};}
-  for(const e of earlier)for(const c of colsOf(e))if(refTarget(c.type)===table)return{left:`${e}.${c.id}`,right:`id`};
-  for(const e of earlier)for(const c of colsOf(table))if(colInfo(e,c.id))return{left:`${e}.${c.id}`,right:c.id};
-  return{left:``,right:``};
+  return joinByRefInJoined(table,earlier)||joinByRefInEarlier(table,earlier)||joinBySameId(table,earlier)||{left:``,right:``};
+}
+// Règle 1
+function joinByRefInJoined(table,earlier){
+  const c=colsOf(table).find(x=>{const t=refTarget(x.type);return t&&earlier.includes(t);});
+  return c?{left:`${refTarget(c.type)}.id`,right:c.id}:null;
+}
+// Règle 2
+function joinByRefInEarlier(table,earlier){
+  for(const e of earlier){
+    const c=colsOf(e).find(x=>refTarget(x.type)===table);
+    if(c)return{left:`${e}.${c.id}`,right:`id`};
+  }
+  return null;
+}
+// Règle 3
+function joinBySameId(table,earlier){
+  for(const e of earlier){
+    const c=colsOf(table).find(x=>colInfo(e,x.id));
+    if(c)return{left:`${e}.${c.id}`,right:c.id};
+  }
+  return null;
 }
 const chosenTables=()=>[ST.base,...ST.joins.map(j=>j.table)].filter(Boolean);
 
 // ── Interface ─────────────────────────────────────────────
+function optionHtml(value,label,selected){
+  return html`<option value="${value}" ${selected&&'selected'}>${label}</option>`;
+}
+// Options d'une liste déroulante ; « placeholder » : première option, de valeur vide
 function optionsHtml(list,current,placeholder){
-  return html`${placeholder&&html`<option value="">${placeholder}</option>`}${list.map(o=>html`<option value="${o.value}" ${o.value===current&&'selected'}>${o.label}</option>`)}`;
+  const options=list.map(o=>optionHtml(o.value,o.label,o.value===current));
+  if(placeholder)options.unshift(optionHtml(``,placeholder,false));
+  return html`${options}`;
 }
 // Colonnes exportées d'une table (toutes si aucune sélection)
 const selectedCols=t=>ST.cols[t]?colsOf(t).filter(c=>ST.cols[t].includes(c.id)):colsOf(t);
@@ -103,9 +159,9 @@ const selectedCols=t=>ST.cols[t]?colsOf(t).filter(c=>ST.cols[t].includes(c.id)):
 function colPicker(t){
   const all=colsOf(t),sel=selectedCols(t),open=openCols.has(t);
   return html`<div class="cpick">
-    <button class="clink" onclick="toggleColList(${js(t)})">${open?'▾':'▸'} Colonnes : ${sel.length}/${all.length}</button>
-    ${open&&html`<span class="cact"><button class="clink" onclick="setAllCols(${js(t)},true)">toutes</button> · <button class="clink" onclick="setAllCols(${js(t)},false)">aucune</button></span>
-    <div class="clist">${all.map(c=>html`<label class="citem"><input type="checkbox" ${sel.includes(c)&&'checked'} onchange="toggleCol(${js(t)},${js(c.id)},this.checked)">${c.label}${c.label!==c.id&&html` <span class="muted">(${c.id})</span>`}</label>`)}</div>`}
+    <button class="clink" data-click="toggleColList" data-args="${args(t)}">${open?'▾':'▸'} Colonnes : ${sel.length}/${all.length}</button>
+    ${open&&html`<span class="cact"><button class="clink" data-click="setAllCols" data-args="${args(t,true)}">toutes</button> · <button class="clink" data-click="setAllCols" data-args="${args(t,false)}">aucune</button></span>
+    <div class="clist">${all.map(c=>html`<label class="citem"><input type="checkbox" ${sel.includes(c)&&'checked'} data-change="toggleCol" data-args="${args(t,c.id)}" data-arg="checked">${c.label}${c.label!==c.id&&html` <span class="muted">(${c.id})</span>`}</label>`)}</div>`}
   </div>`;
 }
 function render(){
@@ -123,14 +179,14 @@ function render(){
     setHtml(div,html`
       <div class="jrow">
         <span class="jnum">${k+2}</span>
-        <select onchange="setJoin(${js(k)},'table',this.value)">${optionsHtml(META.tables.filter(t=>t!==ST.base).map(t=>({value:t,label:t})),j.table,`— table à joindre —`)}</select>
-        <button class="del" title="Retirer cette table" onclick="removeJoin(${js(k)})">✕</button>
+        <select aria-label="Table à joindre n°${k+2}" data-change="setJoin" data-args="${args(k,'table')}" data-arg="value">${optionsHtml(META.tables.filter(t=>t!==ST.base).map(t=>({value:t,label:t})),j.table,`— table à joindre —`)}</select>
+        <button class="del" title="Retirer cette table" data-click="removeJoin" data-args="${args(k)}">✕</button>
       </div>
       ${j.table&&html`<div class="jrow on">
         <span class="jlab">où</span>
-        <select onchange="setJoin(${js(k)},'left',this.value)">${optionsHtml(leftOpts,j.left,`— colonne —`)}</select>
+        <select aria-label="Colonne de jointure côté tables précédentes" data-change="setJoin" data-args="${args(k,'left')}" data-arg="value">${optionsHtml(leftOpts,j.left,`— colonne —`)}</select>
         <span class="jeq">=</span>
-        <select onchange="setJoin(${js(k)},'right',this.value)">${optionsHtml(rightOpts,j.right,`— colonne —`)}</select>
+        <select aria-label="Colonne de jointure dans ${j.table||'la table jointe'}" data-change="setJoin" data-args="${args(k,'right')}" data-arg="value">${optionsHtml(rightOpts,j.right,`— colonne —`)}</select>
       </div>
       <div class="jrow on">${colPicker(j.table)}</div>`}`);
     box.appendChild(div);
@@ -158,7 +214,10 @@ function setJoin(k,field,v){
   render();
 }
 function setOpt(field,v){ST[field]=v;schedulePreview();}
-function toggleColList(t){if(openCols.has(t))openCols.delete(t);else openCols.add(t);render();}
+function toggleColList(t){
+  if(openCols.has(t)){openCols.delete(t);}else{openCols.add(t);}
+  render();
+}
 function toggleCol(t,id,on){
   const cur=new Set(selectedCols(t).map(c=>c.id));
   if(on)cur.add(id);else cur.delete(id);
@@ -166,7 +225,10 @@ function toggleCol(t,id,on){
   if(!ST.cols[t])delete ST.cols[t];
   render();
 }
-function setAllCols(t,on){if(on)delete ST.cols[t];else ST.cols[t]=[];render();}
+function setAllCols(t,on){
+  if(on){delete ST.cols[t];}else{ST.cols[t]=[];}   // pas d'entrée = toutes les colonnes
+  render();
+}
 
 // Problème bloquant de la configuration, ou null
 function configError(){
@@ -189,6 +251,9 @@ function configError(){
 //   colonnes  : Etablissements: nom, capacite; Departements: *         (* ou table absente = toutes les colonnes)
 //   options   : jointure=gauche; format=excel; neutraliser=oui
 const splitList=(s,sep)=>String(s??``).split(sep).map(x=>x.trim()).filter(Boolean);
+// Découpe au premier séparateur : [avant, après] sans blancs autour, ou null s'il est absent.
+// Linéaire, contrairement à une regex du type /^([^:]+?)\s*:\s*(.*)$/ (retour arrière quadratique).
+function splitAt(s,sep){const i=s.indexOf(sep);return i<0?null:[s.slice(0,i).trim(),s.slice(i+sep.length).trim()];}
 function serializeModel(){
   const tables=chosenTables();
   return{
@@ -201,34 +266,61 @@ function serializeModel(){
 // Lit un modèle ; renvoie la configuration et la liste de ce qui a été ignoré (table ou colonne disparue…)
 function parseModel(m){
   const ignored=[];
-  const tables=splitList(m.tables,`,`).filter(t=>{if(META.tables.includes(t))return true;ignored.push(`table ${t}`);return false;});
-  const cfg={base:tables[0]||``,joins:[],cols:{},joinType:`left`,format:`excel`,safe:true};
-  const joinOf={};
-  for(const part of splitList(m.jointures,`;`)){
-    const r=/^([^:]+?)\s*:\s*([^=]+?)\s*=\s*(.+)$/.exec(part);
-    if(r)joinOf[r[1]]={left:r[2],right:r[3]};else ignored.push(`jointure « ${part} »`);
-  }
-  tables.slice(1).forEach((t,k)=>{
-    const earlier=tables.slice(0,k+1),j=joinOf[t];
-    const [lt,lc]=j?[j.left.slice(0,j.left.indexOf(`.`)),j.left.slice(j.left.indexOf(`.`)+1)]:[``,``];
-    const ok=j&&earlier.includes(lt)&&(lc===`id`||colInfo(lt,lc))&&(j.right===`id`||colInfo(t,j.right));
-    if(!ok)ignored.push(`jointure de ${t} (proposée à nouveau)`);
-    cfg.joins.push({table:t,...(ok?{left:j.left,right:j.right}:suggestJoin(t,earlier))});
+  const tables=keepValid(splitList(m.tables,`,`),t=>META.tables.includes(t),t=>`table ${t}`,ignored);
+  const joinOf=parseJoinSpecs(m.jointures,ignored);
+  const joins=tables.slice(1).map((t,k)=>resolveJoin(t,tables.slice(0,k+1),joinOf[t],ignored));
+  const cols=parseColSpecs(m.colonnes,tables,ignored);
+  return{cfg:{base:tables[0]||``,joins,cols,...parseOptionSpecs(m.options)},ignored};
+}
+// Garde les éléments valides ; les autres sont notés dans « ignored »
+function keepValid(list,isValid,describe,ignored){
+  return list.filter(x=>{
+    if(isValid(x))return true;
+    ignored.push(describe(x));
+    return false;
   });
-  for(const part of splitList(m.colonnes,`;`)){
-    const r=/^([^:]+?)\s*:\s*(.*)$/.exec(part);
-    if(!r||!tables.includes(r[1]))continue;
-    const list=splitList(r[2],`,`);
-    if(list.includes(`*`))continue;
-    cfg.cols[r[1]]=list.filter(c=>{if(colInfo(r[1],c))return true;ignored.push(`colonne ${r[1]}.${c}`);return false;});
+}
+// « B: A.col = col; C: … » → {B:{left:'A.col',right:'col'}, …}
+function parseJoinSpecs(text,ignored){
+  const joinOf={};
+  for(const part of splitList(text,`;`)){
+    const [table,cond]=splitAt(part,`:`)||[];
+    const [left,right]=(cond&&splitAt(cond,`=`))||[];
+    if(table&&left&&right)joinOf[table]={left,right};else ignored.push(`jointure « ${part} »`);
   }
-  for(const part of splitList(m.options,`;`)){
+  return joinOf;
+}
+// Jointure enregistrée si ses tables et colonnes existent encore, sinon jointure proposée par défaut
+function resolveJoin(t,earlier,j,ignored){
+  if(j&&joinStillValid(t,earlier,j))return{table:t,left:j.left,right:j.right};
+  ignored.push(`jointure de ${t} (proposée à nouveau)`);
+  return{table:t,...suggestJoin(t,earlier)};
+}
+function joinStillValid(t,earlier,j){
+  const dot=j.left.indexOf(`.`),lt=j.left.slice(0,dot),lc=j.left.slice(dot+1);
+  return earlier.includes(lt)&&(lc===`id`||!!colInfo(lt,lc))&&(j.right===`id`||!!colInfo(t,j.right));
+}
+// « A: c1, c2; B: * » → {A:['c1','c2']} (« * » : toutes les colonnes, pas d'entrée)
+function parseColSpecs(text,tables,ignored){
+  const cols={};
+  for(const part of splitList(text,`;`)){
+    const [t,rest]=splitAt(part,`:`)||[];
+    const list=splitList(rest,`,`);
+    if(!tables.includes(t)||list.includes(`*`))continue;
+    cols[t]=keepValid(list,c=>colInfo(t,c),c=>`colonne ${t}.${c}`,ignored);
+  }
+  return cols;
+}
+// « jointure=gauche; format=excel; neutraliser=oui »
+function parseOptionSpecs(text){
+  const o={joinType:`left`,format:`excel`,safe:true};
+  for(const part of splitList(text,`;`)){
     const [k,v]=part.split(`=`).map(x=>x.trim().toLowerCase());
-    if(k===`jointure`)cfg.joinType=v===`interne`?`inner`:`left`;
-    if(k===`format`&&(v===`excel`||v===`standard`))cfg.format=v;
-    if(k===`neutraliser`)cfg.safe=v!==`non`;
+    if(k===`jointure`)o.joinType=v===`interne`?`inner`:`left`;
+    else if(k===`format`&&(v===`excel`||v===`standard`))o.format=v;
+    else if(k===`neutraliser`)o.safe=v!==`non`;
   }
-  return{cfg,ignored};
+  return o;
 }
 async function loadModels(){
   MODELS=[];modelCols=[];
@@ -301,40 +393,47 @@ function catMsg(text,kind){const m=$(`model-msg`);m.textContent=text;m.className
 
 // ── Valeurs ───────────────────────────────────────────────
 // Date Grist : secondes depuis le 01/01/1970 (minuit UTC pour une date seule)
-function fmtDate(sec){const d=new Date(sec*1000);return isNaN(d)?``:d.toISOString().slice(0,10);}
+// (Number.isNaN(d) serait toujours faux pour un objet Date : tester d.getTime())
+function fmtDate(sec){const d=new Date(sec*1000);return Number.isNaN(d.getTime())?``:d.toISOString().slice(0,10);}
 function fmtDateTime(sec,tz){
-  const d=new Date(sec*1000);if(isNaN(d))return ``;
+  const d=new Date(sec*1000);if(Number.isNaN(d.getTime()))return ``;
   try{return d.toLocaleString(`sv-SE`,{timeZone:tz||`UTC`});}catch(_){return d.toISOString().replace(`T`,` `).slice(0,19);}
 }
 // Texte d'une cellule. Les valeurs encodées par Grist sont des tableaux : ['L', …] liste, ['E', …] erreur…
 function cellText(v,type,excel){
   if(v===null||v===undefined)return ``;
-  if(Array.isArray(v)){
-    switch(v[0]){
-      case `L`:return v.slice(1).map(x=>cellText(x,`Any`,excel)).join(`, `);
-      case `E`:return `#ERREUR`;
-      case `D`:return fmtDateTime(v[1],v[2]);
-      case `d`:return fmtDate(v[1]);
-      case `R`:return String(v[2]??``);
-      case `P`:case `U`:return ``;
-      default:return JSON.stringify(v);
-    }
-  }
-  if(typeof v===`boolean`)return excel?(v?`VRAI`:`FAUX`):(v?`true`:`false`);
-  if(typeof v===`number`){
-    if(type===`Date`)return fmtDate(v);
-    if(type.startsWith(`DateTime`))return fmtDateTime(v,type.split(`:`)[1]);
-    if(/^Ref(List)?:/.test(type)&&v===0)return ``;
-    const s=String(v);
-    return excel?s.replace(`.`,`,`):s;
-  }
+  if(Array.isArray(v))return encodedText(v,excel);
+  if(typeof v===`boolean`)return boolText(v,excel);
+  if(typeof v===`number`)return numberText(v,type,excel);
   return String(v);
+}
+// Valeur encodée : [code, …]
+function encodedText(v,excel){
+  switch(v[0]){
+    case `L`:return v.slice(1).map(x=>cellText(x,`Any`,excel)).join(`, `);   // liste
+    case `E`:return `#ERREUR`;                                               // erreur de formule
+    case `D`:return fmtDateTime(v[1],v[2]);                                  // date et heure, fuseau
+    case `d`:return fmtDate(v[1]);                                           // date
+    case `R`:return String(v[2]??``);                                        // référence
+    case `P`:case `U`:return ``;                                             // en attente, non chargée
+    default:return JSON.stringify(v);
+  }
+}
+const BOOL_TEXT={excel:[`FAUX`,`VRAI`],standard:[`false`,`true`]};
+function boolText(v,excel){return BOOL_TEXT[excel?`excel`:`standard`][Number(v)];}
+// Nombre : date (secondes) selon le type de colonne, référence vide (0), sinon virgule décimale pour Excel
+function numberText(v,type,excel){
+  if(type===`Date`)return fmtDate(v);
+  if(type.startsWith(`DateTime`))return fmtDateTime(v,type.split(`:`)[1]);
+  if(/^Ref(List)?:/.test(type)&&v===0)return ``;
+  const s=String(v);
+  return excel?s.replace(`.`,`,`):s;
 }
 // Clé de jointure : valeur brute (identifiant pour une référence), texte sans espaces autour
 function joinKey(data,colId,i,type){
   const v=colId===`id`?data.id[i]:data[colId]?.[i];
   if(v===null||v===undefined||v===``)return null;
-  if(/^Ref:/.test(type||``)&&v===0)return null;
+  if(isRef(type)&&v===0)return null;
   if(Array.isArray(v))return JSON.stringify(v);
   return String(v).trim()||null;
 }
@@ -345,8 +444,9 @@ function joinKey(data,colId,i,type){
 // Plusieurs correspondances : une ligne par correspondance (comme en SQL).
 async function buildExport(){
   const tables=chosenTables();
-  const data={};
-  for(const t of tables)data[t]=await grist.docApi.fetchTable(t);
+  // Tables lues en parallèle (lectures indépendantes)
+  const fetched=await Promise.all(tables.map(t=>grist.docApi.fetchTable(t)));
+  const data=Object.fromEntries(tables.map((t,i)=>[t,fetched[i]]));
   let rows=(data[ST.base].id||[]).map((_,i)=>[i]);
   ST.joins.forEach((j,k)=>{
     const [lt,lc]=[j.left.slice(0,j.left.indexOf(`.`)),j.left.slice(j.left.indexOf(`.`)+1)];
@@ -382,7 +482,7 @@ async function buildExport(){
 function csvCell(text,isText,sep){
   let s=text;
   if(ST.safe&&isText&&/^[=+\-@\t\r]/.test(s))s=`'`+s;
-  return /["\r\n]/.test(s)||s.includes(sep)?`"${s.replace(/"/g,`""`)}"`:s;
+  return /["\r\n]/.test(s)||s.includes(sep)?`"${s.replaceAll(`"`,`""`)}"`:s;
 }
 function toCsv(exp){
   const sep=ST.format===`excel`?`;`:`,`;
@@ -391,12 +491,12 @@ function toCsv(exp){
 }
 function fileName(tables){
   const d=new Date(),p=n=>String(n).padStart(2,`0`);
-  const base=tables.join(`+`).replace(/[^\w+\-]+/g,`_`).slice(0,80)||`export`;
+  const base=tables.join(`+`).replace(/[^\w+-]+/g,`_`).slice(0,80)||`export`;
   return `${base}_${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}.csv`;
 }
 
 // ── Aperçu ────────────────────────────────────────────────
-function schedulePreview(){clearTimeout(previewTimer);previewTimer=setTimeout(updatePreview,250);}
+function schedulePreview(){clearTimeout(previewTimer);previewTimer=setTimeout(()=>runAsync(updatePreview()),250);}
 async function updatePreview(){
   const seq=++previewSeq;
   const err=configError();
@@ -406,7 +506,10 @@ async function updatePreview(){
   setHtml($(`summary`),html`<span class="muted">Calcul de l'aperçu…</span>`);
   let exp;
   try{exp=await buildExport();}
-  catch(e){if(seq===previewSeq)setHtml($(`summary`),html`<span class="warn">Lecture impossible : ${e.message}</span>`);return;}
+  catch(e){
+    if(seq===previewSeq)setHtml($(`summary`),html`<span class="warn">Lecture impossible : ${e.message}</span>`);
+    return;
+  }
   if(seq!==previewSeq)return;   // configuration modifiée entre-temps
   lastExport=exp;
   $(`dl`).disabled=false;
@@ -426,7 +529,7 @@ async function download(){
     document.body.appendChild(a);a.click();a.remove();
     setTimeout(()=>URL.revokeObjectURL(url),10000);
     showMsg(`Fichier ${a.download} téléchargé (${exp.cells.length} ligne(s)).`,`ok`);
-    saveOptions();
+    await saveOptions();   // ne lève pas : un échec (lecture seule) est ignoré dans saveOptions
   }catch(e){showMsg(`Export impossible : ${e.message}`,`err`);}
   finally{btn.disabled=false;}
 }
@@ -437,20 +540,33 @@ async function saveOptions(){
   try{await grist.setOptions({base:ST.base,joins:ST.joins,cols:ST.cols,joinType:ST.joinType,format:ST.format,safe:ST.safe,model:currentModelId});}
   catch(_){/* lecture seule pour cet utilisateur : les choix ne sont pas mémorisés */}
 }
+// Options relues telles quelles depuis Grist : chaque valeur est vérifiée avant d'être reprise
 function loadOptions(o){
   if(!o)return;
   if(typeof o.base===`string`&&META.tables.includes(o.base))ST.base=o.base;
-  if(Array.isArray(o.joins))ST.joins=o.joins
+  if(Array.isArray(o.joins))ST.joins=savedJoins(o.joins);   // après ST.base : la table principale est exclue
+  if(o.cols&&typeof o.cols===`object`)restoreCols(o.cols);
+  restoreModel(o.model);
+  ST.joinType=oneOf(o.joinType,[`left`,`inner`],ST.joinType);
+  ST.format=oneOf(o.format,[`excel`,`standard`],ST.format);
+  if(typeof o.safe===`boolean`)ST.safe=o.safe;
+}
+const oneOf=(v,allowed,fallback)=>allowed.includes(v)?v:fallback;
+function savedJoins(list){
+  return list
     .filter(j=>j&&META.tables.includes(j.table)&&j.table!==ST.base)
     .map(j=>({table:String(j.table),left:String(j.left||``),right:String(j.right||``)}));
-  if(o.cols&&typeof o.cols===`object`)for(const[t,list]of Object.entries(o.cols))
+}
+function restoreCols(cols){
+  for(const [t,list] of Object.entries(cols)){
     if(META.tables.includes(t)&&Array.isArray(list))ST.cols[t]=list.map(String).filter(c=>colInfo(t,c));
-  if(Number.isInteger(o.model)&&MODELS.some(m=>m.id===o.model)){
-    currentModelId=o.model;$(`model-name`).value=String(MODELS.find(m=>m.id===o.model).nom);
   }
-  if(o.joinType===`left`||o.joinType===`inner`)ST.joinType=o.joinType;
-  if(o.format===`excel`||o.format===`standard`)ST.format=o.format;
-  if(typeof o.safe===`boolean`)ST.safe=o.safe;
+}
+function restoreModel(id){
+  const m=Number.isInteger(id)&&MODELS.find(x=>x.id===id);
+  if(!m)return;
+  currentModelId=id;
+  $(`model-name`).value=String(m.nom);
 }
 function toggleGuide(){$(`guide`).classList.toggle(`gone`);}
 
@@ -465,4 +581,10 @@ async function boot(){
   loadOptions(opts);
   render();
 }
-window.addEventListener(`DOMContentLoaded`,boot);
+// Liste blanche des actions déclenchables depuis la page (data-click, data-change…)
+const ACTIONS={
+  addJoin,applyModel,deleteModel,download,removeJoin,saveModel,setAllCols,setBase,setJoin,setOpt,
+  toggleCol,toggleColList,toggleGuide,
+};
+bindActions(ACTIONS);
+window.addEventListener(`DOMContentLoaded`,()=>runAsync(boot()));

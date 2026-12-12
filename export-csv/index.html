@@ -6,13 +6,13 @@
   <!--
     Politique de sécurité : empêche la page d'envoyer des données ailleurs que vers son propre site.
     - connect-src / img-src 'self' : pas de fetch, XHR, WebSocket ni image vers un domaine tiers
-    - script-src : script local + plugin Grist uniquement.
-      'unsafe-inline' : gestionnaires onclick / onchange inline de la page.
+    - script-src : fichiers JavaScript du site + plugin Grist uniquement. Pas de 'unsafe-inline' : aucun script ni
+      gestionnaire inline (onclick=…) n'est exécuté, même injecté ; les actions passent par data-click / data-change.
       'unsafe-eval'   : requis par grist-plugin-api.js (bundle webpack en mode « eval »).
     - Le dialogue avec Grist passe par postMessage, non concerné par la CSP.
     - Le fichier CSV est produit dans le navigateur (Blob) : aucune donnée ne quitte la page.
   -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://docs.getgrist.com 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://docs.getgrist.com 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Export CSV – Widget Grist</title>
   <script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
   <style>
@@ -75,7 +75,7 @@
   <div id="hdr">
     <h1>⬇ Export CSV</h1>
     <span class="sp"></span>
-    <button class="hbtn" onclick="toggleGuide()" title="Guide">❓</button>
+    <button class="hbtn" data-click="toggleGuide" title="Guide">❓</button>
   </div>
   <div id="body">
     <div id="guide" class="gone">
@@ -100,10 +100,10 @@
     <section class="card">
       <h2>Modèle d'export</h2>
       <div class="mrow">
-        <select id="model" onchange="applyModel(this.value)" title="Charger un modèle enregistré"><option value="">Chargement…</option></select>
-        <input type="text" id="model-name" placeholder="Nom du modèle" maxlength="120">
-        <button class="sbtn" onclick="saveModel()" title="Enregistre la configuration ci-dessous sous ce nom (met à jour le modèle de même nom)">💾 Enregistrer</button>
-        <button class="sbtn danger" id="model-del" onclick="deleteModel()" disabled>🗑 Supprimer</button>
+        <select id="model" data-change="applyModel" data-arg="value" aria-label="Modèle enregistré à charger" title="Charger un modèle enregistré"><option value="">Chargement…</option></select>
+        <input type="text" id="model-name" placeholder="Nom du modèle" maxlength="120" aria-label="Nom du modèle à enregistrer">
+        <button class="sbtn" data-click="saveModel" title="Enregistre la configuration ci-dessous sous ce nom (met à jour le modèle de même nom)">💾 Enregistrer</button>
+        <button class="sbtn danger" id="model-del" data-click="deleteModel" disabled>🗑 Supprimer</button>
       </div>
       <div id="model-msg" class="msg" style="display:none"></div>
     </section>
@@ -111,10 +111,10 @@
     <section class="card">
       <h2>1. Tables à exporter</h2>
       <label for="base">Table principale</label>
-      <select id="base" onchange="setBase(this.value)"><option value="">Chargement…</option></select>
+      <select id="base" data-change="setBase" data-arg="value"><option value="">Chargement…</option></select>
       <div id="base-cols"></div>
       <div id="joins"></div>
-      <button class="btn" id="add-join" onclick="addJoin()" disabled>+ Joindre une table</button>
+      <button class="btn" id="add-join" data-click="addJoin" disabled>+ Joindre une table</button>
     </section>
 
     <section class="card">
@@ -122,20 +122,20 @@
       <div class="opts">
         <div id="join-opts">
           <label for="jtype">Jointure</label>
-          <select id="jtype" onchange="setOpt('joinType',this.value)">
+          <select id="jtype" data-change="setOpt" data-args='["joinType"]' data-arg="value">
             <option value="left">Gauche : toutes les lignes de la table principale</option>
             <option value="inner">Interne : lignes avec correspondance seulement</option>
           </select>
         </div>
         <div>
           <label for="fmt">Format</label>
-          <select id="fmt" onchange="setOpt('format',this.value)">
+          <select id="fmt" data-change="setOpt" data-args='["format"]' data-arg="value">
             <option value="excel">Excel (France) : « ; » et virgule décimale</option>
             <option value="standard">Standard : « , » et point décimal</option>
           </select>
         </div>
         <div>
-          <input type="checkbox" id="safe" checked onchange="setOpt('safe',this.checked)">
+          <input type="checkbox" id="safe" checked data-change="setOpt" data-args='["safe"]' data-arg="checked">
           <label for="safe">Neutraliser les formules</label>
         </div>
       </div>
@@ -147,7 +147,7 @@
       <div id="preview" class="pv"></div>
     </section>
 
-    <button id="dl" onclick="download()" disabled>⬇ Télécharger le CSV</button>
+    <button id="dl" data-click="download" disabled>⬇ Télécharger le CSV</button>
   </div>
 </div>
 <script src="assets/export-csv.js"></script>

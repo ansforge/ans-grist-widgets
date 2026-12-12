@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { minifyWidget, sri, rewriteHtml, inlineHandlerNames, missingHandlers } from './build.mjs';
+import { minifyWidget, sri, rewriteHtml, actionNames, whitelistedActions, missingHandlers } from './build.mjs';
 import { scriptsOf } from './check-html.mjs';
 
 test('minification : les noms globaux restent appelables (gestionnaires inline)', async () => {
@@ -40,27 +40,34 @@ test('réécriture de index.html : balise remplacée une seule fois', () => {
   assert.throws(() => rewriteHtml(page + page, 'carte-france.js', 'carte-france.min.js', 'sha384-X'), /2 fois/);
 });
 
-test('noms appelés par les gestionnaires inline', () => {
-  const names = inlineHandlerNames(`<button onclick="setMode('unique')"></button><input onkeydown="if(event.key==='Enter')addCat()">`,
-    'html`<div onclick="toggleCat(${js(c)})"></div>`');
+test('actions déclarées par la page et les gabarits', () => {
+  const names = actionNames(`<button data-click="setMode" data-args='["unique"]'></button><input data-keydown="addCat">`,
+    'html`<div data-change="toggleCat" data-args="${args(c)}"></div>`');
   assert.deepEqual(names.sort(), ['addCat', 'setMode', 'toggleCat']);
 });
 
+test('liste blanche ACTIONS lue dans le code (source et minifié)', async () => {
+  const code = 'function a(){} function b(){} const ACTIONS={a, b, "c-d": a}; const AUTRE={x:1};';
+  assert.deepEqual([...whitelistedActions(code)].sort(), ['a', 'b', 'c-d']);
+  assert.deepEqual([...whitelistedActions(await minifyWidget(code))].sort(), ['a', 'b', 'c-d']);
+});
 test('check-html : un .js est contrôlé en entier, un .html par ses scripts inline', () => {
   assert.deepEqual(scriptsOf('a.js', 'x()'), [{ code: 'x()', lineOffset: 0 }]);
   assert.equal(scriptsOf('a.html', '<p>x</p>').length, 0);
 });
 
-test('widget réel : minifiable et tous ses gestionnaires inline résolus', async () => {
-  const code = readFileSync('carte-france/assets/carte-france.js', 'utf8');
-  const page = readFileSync('carte-france/index.html', 'utf8');
-  const min = await minifyWidget(code);
-  const names = inlineHandlerNames(page, min);
-  assert.ok(names.includes('setMode') && names.includes('toggleDeptCat') && names.includes('saveCatEdit'), `noms détectés : ${names.join(', ')}`);
-  assert.deepEqual(missingHandlers(page, min), []);
-});
+for (const w of ['carte-france', 'export-csv']) {
+  test(`widget réel ${w} : minifiable et toutes ses actions dans la liste blanche`, async () => {
+    const code = readFileSync(`${w}/assets/${w}.js`, 'utf8');
+    const page = readFileSync(`${w}/index.html`, 'utf8');
+    const min = await minifyWidget(code);
+    assert.ok(actionNames(page, min).length > 5, 'actions détectées');
+    assert.deepEqual(missingHandlers(page, min), []);
+  });
+}
 
-test('garde-fou : un nom appelé mais absent du code est signalé', () => {
-  assert.deepEqual(missingHandlers('<button onclick="absente()"></button>', 'function presente(){}'), ['absente']);
-  assert.deepEqual(missingHandlers('<button onclick="presente()"></button>', 'function presente(){}'), []);
+test('garde-fou : une action absente de la liste blanche est signalée', () => {
+  const code = 'function presente(){} const ACTIONS={presente};';
+  assert.deepEqual(missingHandlers('<button data-click="absente"></button>', code), ['absente']);
+  assert.deepEqual(missingHandlers('<button data-click="presente"></button>', code), []);
 });

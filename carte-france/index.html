@@ -6,13 +6,13 @@
   <!--
     Politique de sécurité : empêche la page d'envoyer des données ailleurs que vers son propre site.
     - connect-src / img-src 'self' : pas de fetch, XHR, WebSocket ni image vers un domaine tiers
-    - script-src : scripts locaux + plugin Grist uniquement.
-      'unsafe-inline' : script et gestionnaires onclick inline de la page.
+    - script-src : fichiers JavaScript du site + plugin Grist uniquement. Pas de 'unsafe-inline' : aucun script ni
+      gestionnaire inline (onclick=…) n'est exécuté, même injecté ; les actions passent par data-click / data-change.
       'unsafe-eval'   : requis par grist-plugin-api.js (bundle webpack en mode « eval »).
     - Le dialogue avec Grist passe par postMessage, non concerné par la CSP.
     Toute nouvelle ressource externe doit être ajoutée ici, sinon elle sera bloquée.
   -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://docs.getgrist.com 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://docs.getgrist.com 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Carte de France – Widget Grist</title>
   <!-- Dépendances embarquées (voir assets/README.md) : l'empreinte (integrity) bloque tout fichier modifié -->
   <link rel="stylesheet" href="assets/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H"/>
@@ -214,16 +214,16 @@
   <div id="hdr">
     <h1>🗺 Carte de France</h1>
     <div id="mode-btns" style="display:flex;gap:4px">
-      <button class="hbtn on" id="mode-categorie" onclick="setMode('categorie')" title="Couleur des départements selon les catégories cochées">Catégorie</button>
-      <button class="hbtn" id="mode-unique" onclick="setMode('unique')" title="Une seule couleur pour les départements visibles, les autres grisés">Unique</button>
-      <button class="hbtn" id="mode-choropleth" onclick="setMode('choropleth')" title="Dégradé selon la colonne valeur de la table des départements">Choroplèthe</button>
+      <button class="hbtn on" id="mode-categorie" data-click="setMode" data-args='["categorie"]' title="Couleur des départements selon les catégories cochées">Catégorie</button>
+      <button class="hbtn" id="mode-unique" data-click="setMode" data-args='["unique"]' title="Une seule couleur pour les départements visibles, les autres grisés">Unique</button>
+      <button class="hbtn" id="mode-choropleth" data-click="setMode" data-args='["choropleth"]' title="Dégradé selon la colonne valeur de la table des départements">Choroplèthe</button>
     </div>
-    <div id="uc-wrap">Couleur: <input type="color" id="uc" value="#e74c3c" oninput="APP.uniqueColor=this.value;refresh()"></div>
-    <div id="ch-wrap">Bas:<input type="color" id="cl2" value="#ffffb2" oninput="APP.choroLow=this.value;refresh()"> Haut:<input type="color" id="ch2" value="#d7191c" oninput="APP.choroHigh=this.value;refresh()"></div>
+    <div id="uc-wrap"><label for="uc">Couleur:</label> <input type="color" id="uc" value="#e74c3c" data-input="setUniqueColor" data-arg="value"></div>
+    <div id="ch-wrap"><label for="cl2">Bas:</label><input type="color" id="cl2" value="#ffffb2" data-input="setChoroLow" data-arg="value"> <label for="ch2">Haut:</label><input type="color" id="ch2" value="#d7191c" data-input="setChoroHigh" data-arg="value"></div>
     <span class="sp"></span>
-    <button class="hbtn" id="btn-codes" onclick="toggleCodes()" title="Afficher / masquer les numéros de département sur la carte">N°</button>
-    <button class="hbtn icon" onclick="showGuide()" title="Guide">❓</button>
-    <button class="hbtn icon" onclick="showConfig()" title="Configuration tables Grist">⚙️</button>
+    <button class="hbtn" id="btn-codes" data-click="toggleCodes" title="Afficher / masquer les numéros de département sur la carte">N°</button>
+    <button class="hbtn icon" data-click="showGuide" title="Guide">❓</button>
+    <button class="hbtn icon" data-click="showConfig" title="Configuration tables Grist">⚙️</button>
   </div>
 
   <div id="main">
@@ -242,24 +242,24 @@
     </div>
 
     <div id="side">
-      <div id="cfg-banner" onclick="showConfig()">
+      <div id="cfg-banner" data-click="showConfig">
         ⚠️ <span id="cfg-banner-msg">Tables non configurées.</span> Cliquez → ⚙️
       </div>
 
       <!-- Catégories -->
       <div class="sec">
-        <div class="sh" onclick="tog(this)">🏷 Catégories <span id="cbadge" style="font-weight:400;font-size:10px;color:#888;margin-left:4px"></span><span class="arr">▾</span></div>
+        <div class="sh" data-click="tog" data-arg="el">🏷 Catégories <span id="cbadge" style="font-weight:400;font-size:10px;color:#888;margin-left:4px"></span><span class="arr">▾</span></div>
         <div class="sb">
           <div id="cl"><div class="nc">Configurez les tables Grist via ⚙️</div></div>
           <div id="cat-msg" class="cwarn" style="display:none;margin-top:4px"></div>
           <div id="add-cat-row">
-            <input type="text" id="new-cat-name" placeholder="Nouvelle catégorie…" onkeydown="if(event.key==='Enter')addCat()">
-            <button onclick="addCat()" title="Ajouter une catégorie">+ Ajouter</button>
+            <input type="text" id="new-cat-name" placeholder="Nouvelle catégorie…" aria-label="Nom de la nouvelle catégorie" data-keydown="addCat">
+            <button data-click="addCat" title="Ajouter une catégorie">+ Ajouter</button>
           </div>
           <div class="cumr">
-            <input type="checkbox" id="cumchk" checked style="cursor:pointer;accent-color:#1a3a5c" onchange="APP.useCumul=this.checked;document.getElementById('cumsw').style.opacity=this.checked?'1':'0.3';refresh()">
+            <input type="checkbox" id="cumchk" checked style="cursor:pointer;accent-color:#1a3a5c" data-change="setUseCumul" data-arg="checked">
             <label for="cumchk" style="cursor:pointer">Cumul :</label>
-            <div class="cumv" id="cumsw" title="Couleur si plusieurs catégories sur un même département"><input type="color" id="cumc" value="#f39c12" oninput="APP.cumulColor=this.value;cumsw.style.background=this.value;refresh()"></div>
+            <div class="cumv" id="cumsw" title="Couleur si plusieurs catégories sur un même département"><input type="color" id="cumc" value="#f39c12" aria-label="Couleur du cumul (département dans plusieurs catégories)" data-input="setCumulColor" data-arg="value"></div>
             <span style="color:#777;font-size:10px">couleur si dept dans plusieurs catégories</span>
           </div>
         </div>
@@ -267,21 +267,21 @@
 
       <!-- Départements -->
       <div class="sec" id="ds">
-        <div class="sh" onclick="tog(this)">📍 Départements <span id="dbadge" style="font-weight:400;font-size:10px;color:#888;margin-left:4px"></span><span class="arr">▾</span></div>
+        <div class="sh" data-click="tog" data-arg="el">📍 Départements <span id="dbadge" style="font-weight:400;font-size:10px;color:#888;margin-left:4px"></span><span class="arr">▾</span></div>
         <div class="sb">
-          <input type="text" id="dsearch" placeholder="Rechercher (nom ou code)…" oninput="renderDepts();highlightDept()">
-          <select id="reg-filter" onchange="renderDepts();highlightRegion();highlightDept()">
+          <input type="text" id="dsearch" placeholder="Rechercher (nom ou code)…" aria-label="Rechercher un département (nom ou code)" data-input="onSearch">
+          <select id="reg-filter" aria-label="Filtrer par région" data-change="onRegionChange">
             <option value="">— Toutes les régions —</option>
           </select>
           <div class="fbs">
-            <button class="fb on" onclick="setF('all',this)">Tous</button>
-            <button class="fb" onclick="setF('sel',this)">Sélectionnés</button>
-            <button class="fb" onclick="setF('vis',this)">Visibles</button>
-            <button class="fb" onclick="setF('hid',this)">Grisés</button>
+            <button class="fb on" data-click="setF" data-args='["all"]' data-arg="el">Tous</button>
+            <button class="fb" data-click="setF" data-args='["sel"]' data-arg="el">Sélectionnés</button>
+            <button class="fb" data-click="setF" data-args='["vis"]' data-arg="el">Visibles</button>
+            <button class="fb" data-click="setF" data-args='["hid"]' data-arg="el">Grisés</button>
           </div>
           <div class="bulk-btns">
-            <button class="bbtn" onclick="bulkVis(true)" title="Dégrise tous les départements filtrés">👁 Tout visible</button>
-            <button class="bbtn" onclick="bulkVis(false)" title="Grise tous les départements filtrés">◐ Tout griser</button>
+            <button class="bbtn" data-click="bulkVis" data-args='[true]' title="Dégrise tous les départements filtrés">👁 Tout visible</button>
+            <button class="bbtn" data-click="bulkVis" data-args='[false]' title="Grise tous les départements filtrés">◐ Tout griser</button>
           </div>
           <div id="dw"></div>
         </div>
@@ -293,58 +293,58 @@
 <!-- Modal Configuration -->
 <div class="modal-bg gone" id="cfg-modal">
   <div class="modal">
-    <div class="mhd"><h2>⚙️ Configuration – Tables Grist</h2><button onclick="closeModal('cfg-modal')">✕</button></div>
+    <div class="mhd"><h2>⚙️ Configuration – Tables Grist</h2><button data-click="closeModal" data-args='["cfg-modal"]'>✕</button></div>
     <div class="mbody">
       <div id="cfg-loading" style="text-align:center;padding:20px;color:#666;font-size:12px">
         <div class="spin" style="margin:0 auto 10px"></div>Chargement des tables…
       </div>
       <div id="cfg-form" style="display:none">
         <div class="cfg-group">
-          <label>Table des Départements</label>
+          <label for="cfg-depts">Table des Départements</label>
           <small>Colonnes : code_dept, nom_dept, visible (et optionnel : code_region, nom_region)</small>
           <select id="cfg-depts"></select>
         </div>
         <div class="cfg-group">
-          <label>Table des Catégories</label>
+          <label for="cfg-cats">Table des Catégories</label>
           <small>Colonnes : nom, couleur, active (ou selection), et optionnel : emoji, valeurs, colonne</small>
           <select id="cfg-cats"></select>
         </div>
         <div class="cfg-group">
-          <label>Format des affiliations (département ↔ catégorie)</label>
-          <select id="cfg-format" onchange="onCfgFormatChange()">
+          <label for="cfg-format">Format des affiliations (département ↔ catégorie)</label>
+          <select id="cfg-format" data-change="onCfgFormatChange">
             <option value="rows">Lignes : une ligne par département et par catégorie (table Affiliations)</option>
             <option value="cols">Colonnes : une ligne par département, une colonne par catégorie (lecture seule)</option>
           </select>
         </div>
         <div id="cfg-wide" style="display:none">
           <div class="cfg-group">
-            <label>Table des données en colonnes</label>
+            <label for="cfg-wide-table">Table des données en colonnes</label>
             <small>Une ligne par département ; chaque catégorie indique sa colonne source dans sa colonne « colonne »</small>
-            <select id="cfg-wide-table" onchange="onCfgWideChange()"></select>
+            <select id="cfg-wide-table" data-change="onCfgWideChange"></select>
           </div>
           <div class="cfg-group">
-            <label>Colonne "département" dans cette table</label>
+            <label for="cfg-wide-dept">Colonne "département" dans cette table</label>
             <small>Référence vers la table des départements, ou code du département (35, 2A, 971…). Vide : détectée automatiquement</small>
             <select id="cfg-wide-dept"></select>
           </div>
         </div>
         <div id="cfg-rows">
         <div class="cfg-group">
-          <label>Table des Affiliations (liaison dept ↔ catégorie)</label>
+          <label for="cfg-dc">Table des Affiliations (liaison dept ↔ catégorie)</label>
           <small>Laisser vide : le widget la remplit automatiquement</small>
-          <select id="cfg-dc" onchange="onCfgTableChange()"></select>
+          <select id="cfg-dc" data-change="onCfgTableChange"></select>
         </div>
         <div id="cfg-cols" style="display:none">
           <div class="cfg-group">
-            <label>Colonne "département" dans Affiliations</label>
+            <label for="cfg-col-dept">Colonne "département" dans Affiliations</label>
             <select id="cfg-col-dept"></select>
           </div>
           <div class="cfg-group">
-            <label>Colonne "catégorie" dans Affiliations</label>
+            <label for="cfg-col-cat">Colonne "catégorie" dans Affiliations</label>
             <select id="cfg-col-cat"></select>
           </div>
           <div class="cfg-group">
-            <label>Colonne "valeur" dans Affiliations (catégories à valeurs)</label>
+            <label for="cfg-col-val">Colonne "valeur" dans Affiliations (catégories à valeurs)</label>
             <small>Optionnel : sinon détectée automatiquement (valeur, niveau, note), ou créée au premier besoin</small>
             <select id="cfg-col-val"></select>
           </div>
@@ -354,8 +354,8 @@
     </div>
     <div id="cfg-msg"></div>
     <div class="mft">
-      <button class="btn-secondary" onclick="closeModal('cfg-modal')">Annuler</button>
-      <button class="btn-primary" onclick="saveConfig()">💾 Enregistrer</button>
+      <button class="btn-secondary" data-click="closeModal" data-args='["cfg-modal"]'>Annuler</button>
+      <button class="btn-primary" data-click="saveConfig">💾 Enregistrer</button>
     </div>
   </div>
 </div>
@@ -363,7 +363,7 @@
 <!-- Modal Guide -->
 <div class="modal-bg gone" id="guide-modal">
   <div class="modal" style="width:min(460px,94vw)">
-    <div class="mhd"><h2>❓ Guide – Carte de France Grist</h2><button onclick="closeModal('guide-modal')">✕</button></div>
+    <div class="mhd"><h2>❓ Guide – Carte de France Grist</h2><button data-click="closeModal" data-args='["guide-modal"]'>✕</button></div>
     <div class="mbody" style="padding:12px">
       <div class="guide-section">
         <h3>📋 3 tables à créer dans Grist</h3>
@@ -402,7 +402,7 @@
         </ul>
       </div>
     </div>
-    <div class="mft"><button class="btn-primary" onclick="closeModal('guide-modal')">Fermer</button></div>
+    <div class="mft"><button class="btn-primary" data-click="closeModal" data-args='["guide-modal"]'>Fermer</button></div>
   </div>
 </div>
 

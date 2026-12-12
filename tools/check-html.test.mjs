@@ -1,15 +1,15 @@
 // Tests du contrôle tools/check-html.mjs — node --test tools/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkSource, inlineScripts } from './check-html.mjs';
+import { checkSource, inlineScripts, checkPage } from './check-html.mjs';
 
 const rules = (code) => checkSource(code).map((i) => i.rule);
 
 test('code conforme : aucune violation', () => {
   const ok = `
     setHtml(el, html\`<span class="dn" title="\${d.nom}">\${d.nom}</span>\`);
-    setHtml(el, html\`<input \${d.visible && 'checked'} onchange="toggleVis(\${js(d.code)},this.checked)">\`);
-    setHtml(el, html\`<div class="cdot\${on && ' on'}" onclick="f(\${js(a)},\${js(b)})">\${list}</div>\`);
+    setHtml(el, html\`<input \${d.visible && 'checked'} data-change="toggleVis" data-args="\${args(d.code)}" data-arg="checked">\`);
+    setHtml(el, html\`<div class="cdot\${on && ' on'}" data-click="f" data-args="\${args(a, b)}">\${list}</div>\`);
     setHtml(el, html\`<input \${c ? 'checked' : ''}>\`);
     el.textContent = 'Texte sans balise';
     const label = \`dlabel mini\`;
@@ -35,9 +35,21 @@ test('R3 : écriture directe dans le DOM hors de setHtml', () => {
   assert.deepEqual(rules('function autre(el, h) { el.innerHTML = h; }'), ['R3']);
 });
 
-test('R4 : valeur dans un gestionnaire inline sans js()', () => {
+test('R4 : gestionnaire inline interdit dans un gabarit (CSP sans unsafe-inline)', () => {
   assert.deepEqual(rules('html`<div onclick="f(\'${d.code}\')"></div>`;'), ['R4']);
-  assert.deepEqual(rules('html`<div onclick="f(${js(a)},${b})"></div>`;'), ['R4']);
+  assert.deepEqual(rules('html`<div class="a" onclick="g()"></div>`;'), ['R4']);
+  assert.deepEqual(rules('html`<img src="x.png" onerror="g()">`;'), ['R4']);
+  assert.deepEqual(rules('html`<div data-click="g" data-args="${args(a)}" title="onclick=x"></div>`;'), []);
+});
+
+test('R8 : page avec CSP stricte, sans gestionnaire ni script inline', () => {
+  const csp = (src) => `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${src}; style-src 'self' 'unsafe-inline'">`;
+  const ok = `<html><head>${csp("'self' 'unsafe-eval'")}<!-- exemple : onclick="f()" --></head><body><button data-click="f">x</button><script src="a.js"></script></body></html>`;
+  assert.deepEqual(checkPage(ok), []);
+  assert.deepEqual(checkPage(ok.replace("'unsafe-eval'", "'unsafe-inline'")).map((i) => i.rule), ['R8']);
+  assert.deepEqual(checkPage(ok.replace('data-click="f"', 'onclick="f()"')).map((i) => i.message.includes('onclick')), [true]);
+  assert.deepEqual(checkPage(ok.replace('</body>', '<script>f()</script></body>')).map((i) => i.rule), ['R8']);
+  assert.deepEqual(checkPage('<html><body></body></html>').map((i) => i.rule), ['R8']);
 });
 
 test('R5 : attribut sans guillemets ou URL dynamique', () => {
