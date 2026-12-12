@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!--
+    Politique de sécurité : empêche la page d'envoyer des données ailleurs que vers son propre site.
+    - connect-src / img-src 'self' : pas de fetch, XHR, WebSocket ni image vers un domaine tiers
+    - script-src : script local + plugin Grist uniquement.
+      'unsafe-inline' : gestionnaires onclick / onchange inline de la page.
+      'unsafe-eval'   : requis par grist-plugin-api.js (bundle webpack en mode « eval »).
+    - Le dialogue avec Grist passe par postMessage, non concerné par la CSP.
+    - Le fichier CSV est produit dans le navigateur (Blob) : aucune donnée ne quitte la page.
+  -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://docs.getgrist.com 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Export CSV – Widget Grist</title>
+  <script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
+  <style>
+    :root{color-scheme:light}
+    *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+    html,body{height:100%;font-family:'Segoe UI',system-ui,sans-serif;background:#f0f2f5;color:#222;font-size:12px}
+    #app{display:flex;flex-direction:column;min-height:100vh}
+    #hdr{background:#1a3a5c;color:#fff;padding:6px 12px;display:flex;align-items:center;gap:8px;flex-shrink:0}
+    #hdr h1{font-size:14px;font-weight:600}
+    #hdr .sp{flex:1}
+    .hbtn{font-size:14px;padding:2px 6px;border:1px solid rgba(255,255,255,0.35);border-radius:3px;background:transparent;color:#fff;cursor:pointer}
+    #body{padding:10px;display:flex;flex-direction:column;gap:10px;max-width:900px;width:100%}
+    .card{background:#fff;border:1px solid #dde3ea;border-radius:6px;padding:10px;display:flex;flex-direction:column;gap:7px}
+    .card h2{font-size:12px;font-weight:600;color:#1a3a5c}
+    label{font-size:11px;color:#555}
+    select{font-size:12px;padding:3px 4px;border:1px solid #c5cdd6;border-radius:4px;background:#fff;min-width:0}
+    #base{max-width:320px}
+    .join{border-left:3px solid #1a3a5c22;padding-left:8px;display:flex;flex-direction:column;gap:4px}
+    .jrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+    .jrow select{flex:1;min-width:140px;max-width:300px}
+    .jrow.on{padding-left:24px}
+    .jnum{width:18px;height:18px;border-radius:50%;background:#1a3a5c;color:#fff;font-size:10px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+    .jlab,.jeq{font-size:11px;color:#666}
+    .del{border:none;background:none;color:#c0392b;cursor:pointer;font-size:13px}
+    .btn{align-self:flex-start;font-size:11px;padding:4px 10px;border:1px dashed #1a3a5c;border-radius:4px;background:#f5f8fb;color:#1a3a5c;cursor:pointer}
+    .btn:disabled{opacity:.4;cursor:default}
+    .opts{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+    .opts>div{display:flex;align-items:center;gap:5px}
+    .muted{color:#888}
+    .warn{color:#8a4b00}
+    .pv{overflow:auto;max-height:220px;border:1px solid #eee;border-radius:4px}
+    .pv:empty{display:none}
+    .pv table{border-collapse:collapse;font-size:11px;white-space:nowrap}
+    .pv th,.pv td{border-bottom:1px solid #eee;padding:3px 7px;text-align:left;max-width:240px;overflow:hidden;text-overflow:ellipsis}
+    .pv th{background:#f5f8fb;position:sticky;top:0;font-weight:600}
+    #dl{align-self:flex-start;font-size:13px;font-weight:600;padding:8px 18px;border:none;border-radius:5px;background:#1a3a5c;color:#fff;cursor:pointer}
+    #dl:disabled{opacity:.4;cursor:default}
+    .msg{font-size:11px;border-radius:4px;padding:6px 8px}
+    .msg.ok{background:#e8f5e9;border:1px solid #a5d6a7;color:#1b5e20}
+    .msg.err{background:#fff3e0;border:1px solid #ffcc80;color:#8a4b00}
+    #guide{background:#fff;border:1px solid #dde3ea;border-radius:6px;padding:10px 14px;font-size:11px;line-height:1.5;color:#333}
+    #guide ul{padding-left:16px}
+    #guide code{background:#f0f0f0;padding:1px 4px;border-radius:3px;font-size:10px}
+    .gone{display:none!important}
+    .mrow{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+    .mrow select{flex:1;min-width:160px;max-width:300px}
+    .mrow input{flex:1;min-width:140px;max-width:260px;font-size:12px;padding:3px 6px;border:1px solid #c5cdd6;border-radius:4px}
+    .sbtn{font-size:11px;padding:4px 10px;border:1px solid #1a3a5c;border-radius:4px;background:#fff;color:#1a3a5c;cursor:pointer;white-space:nowrap}
+    .sbtn.danger{border-color:#c0392b;color:#c0392b}
+    .sbtn:disabled{opacity:.4;cursor:default}
+    .cpick{font-size:11px}
+    .clink{border:none;background:none;color:#1a3a5c;cursor:pointer;font-size:11px;padding:0;text-decoration:underline}
+    .cact{margin-left:8px;color:#888}
+    .clist{display:flex;flex-wrap:wrap;gap:2px 12px;margin-top:4px;max-height:140px;overflow:auto;padding:4px;border:1px solid #eee;border-radius:4px}
+    .citem{display:flex;align-items:center;gap:4px;font-size:11px;color:#222;white-space:nowrap}
+  </style>
+</head>
+<body>
+<div id="app">
+  <div id="hdr">
+    <h1>⬇ Export CSV</h1>
+    <span class="sp"></span>
+    <button class="hbtn" onclick="toggleGuide()" title="Guide">❓</button>
+  </div>
+  <div id="body">
+    <div id="guide" class="gone">
+      <ul>
+        <li><b>Table principale</b> : toutes ses lignes sont exportées.</li>
+        <li><b>Joindre une table</b> : ses colonnes sont ajoutées aux lignes dont la valeur de jointure correspond. Pour une colonne référence, la jointure se fait sur <code>id</code> (proposée automatiquement).</li>
+        <li><b>Jointure gauche</b> : toutes les lignes de la table principale, colonnes jointes vides sans correspondance. <b>Interne</b> : seulement les lignes qui ont une correspondance. Plusieurs correspondances donnent plusieurs lignes.</li>
+        <li><b>Excel (France)</b> : séparateur <code>;</code>, décimales avec virgule, VRAI/FAUX. <b>Standard</b> : séparateur <code>,</code>, décimales avec point.</li>
+        <li>Les références sont exportées avec leur valeur affichée, les dates au format <code>AAAA-MM-JJ</code>.</li>
+        <li><b>Neutraliser les formules</b> : un texte commençant par <code>= + - @</code> est précédé d'une apostrophe pour qu'un tableur ne l'exécute pas à l'ouverture.</li>
+        <li><b>Colonnes</b> : dépliez « Colonnes » sous chaque table pour choisir celles à exporter (toutes par défaut).</li>
+        <li><b>Modèles</b> : « Enregistrer » mémorise les tables, jointures, colonnes et options sous le nom saisi, dans la table <code>Modeles_export</code> (créée au premier enregistrement ; un modèle de même nom est mis à jour). Choisir un modèle dans la liste le recharge. La table peut aussi être modifiée directement dans Grist :
+          <code>tables</code> = <code>Table1, Table2</code> (la première est la principale) ;
+          <code>jointures</code> = <code>Table2: Table1.colonne = colonne</code> ;
+          <code>colonnes</code> = <code>Table1: col1, col2; Table2: *</code> (<code>*</code> = toutes) ;
+          <code>options</code> = <code>jointure=gauche; format=excel; neutraliser=oui</code>.</li>
+        <li>Le fichier est produit dans le navigateur : aucune donnée n'est envoyée ailleurs. Le widget n'écrit que dans la table des modèles.</li>
+      </ul>
+    </div>
+    <div id="msg" class="msg" style="display:none"></div>
+
+    <section class="card">
+      <h2>Modèle d'export</h2>
+      <div class="mrow">
+        <select id="model" onchange="applyModel(this.value)" title="Charger un modèle enregistré"><option value="">Chargement…</option></select>
+        <input type="text" id="model-name" placeholder="Nom du modèle" maxlength="120">
+        <button class="sbtn" onclick="saveModel()" title="Enregistre la configuration ci-dessous sous ce nom (met à jour le modèle de même nom)">💾 Enregistrer</button>
+        <button class="sbtn danger" id="model-del" onclick="deleteModel()" disabled>🗑 Supprimer</button>
+      </div>
+      <div id="model-msg" class="msg" style="display:none"></div>
+    </section>
+
+    <section class="card">
+      <h2>1. Tables à exporter</h2>
+      <label for="base">Table principale</label>
+      <select id="base" onchange="setBase(this.value)"><option value="">Chargement…</option></select>
+      <div id="base-cols"></div>
+      <div id="joins"></div>
+      <button class="btn" id="add-join" onclick="addJoin()" disabled>+ Joindre une table</button>
+    </section>
+
+    <section class="card">
+      <h2>2. Options</h2>
+      <div class="opts">
+        <div id="join-opts">
+          <label for="jtype">Jointure</label>
+          <select id="jtype" onchange="setOpt('joinType',this.value)">
+            <option value="left">Gauche : toutes les lignes de la table principale</option>
+            <option value="inner">Interne : lignes avec correspondance seulement</option>
+          </select>
+        </div>
+        <div>
+          <label for="fmt">Format</label>
+          <select id="fmt" onchange="setOpt('format',this.value)">
+            <option value="excel">Excel (France) : « ; » et virgule décimale</option>
+            <option value="standard">Standard : « , » et point décimal</option>
+          </select>
+        </div>
+        <div>
+          <input type="checkbox" id="safe" checked onchange="setOpt('safe',this.checked)">
+          <label for="safe">Neutraliser les formules</label>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>3. Aperçu</h2>
+      <div id="summary" class="muted">—</div>
+      <div id="preview" class="pv"></div>
+    </section>
+
+    <button id="dl" onclick="download()" disabled>⬇ Télécharger le CSV</button>
+  </div>
+</div>
+<script src="assets/export-csv.js"></script>
+</body>
+</html>

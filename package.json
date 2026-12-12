@@ -4,10 +4,10 @@
   "type": "module",
   "description": "Outillage de contrôle et de publication des widgets Grist (non utilisé à l'exécution des widgets)",
   "scripts": {
-    "check:html": "node tools/check-html.mjs carte-france/index.html carte-france/assets/carte-france.js",
+    "check:html": "node tools/check-html.mjs carte-france/index.html carte-france/assets/carte-france.js export-csv/index.html export-csv/assets/export-csv.js",
     "test:tools": "node --test tools/check-html.test.mjs tools/build.test.mjs",
     "check": "npm run test:tools && npm run check:html",
-    "build": "node tools/build.mjs carte-france"
+    "build": "node tools/build.mjs carte-france && node tools/build.mjs export-csv"
   },
   "devDependencies": {
     "acorn": "8.14.0",

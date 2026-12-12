@@ -43,7 +43,9 @@ Pour contrôler une nouvelle page ou un nouveau script, l'ajouter au script `che
 
 Lancé par `.github/workflows/pages.yml` avant chaque publication sur GitHub Pages (`npm run build`) :
 
-1. minifie `carte-france/assets/carte-france.js` en `carte-france.min.js` (terser, noms globaux conservés) ;
+Pour chaque widget (`carte-france`, `export-csv` ; ajouter les suivants au script `build` de `package.json` et à `pages.yml`) :
+
+1. minifie `<widget>/assets/<widget>.js` en `<widget>.min.js` (terser, noms globaux conservés) ;
 2. vérifie que chaque fonction appelée par un gestionnaire inline (`onclick="setMode(…)"`) existe encore sous son nom ;
 3. calcule l'empreinte SHA-384 du fichier minifié ;
 4. remplace dans `index.html` la balise `<script src="assets/carte-france.js">` par
