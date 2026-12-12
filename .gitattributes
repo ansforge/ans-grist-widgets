@@ -3,3 +3,4 @@
 carte-france/assets/** -text
 # Exception : source du widget, texte normal (fins de ligne LF). Sa version minifiée est générée et empreinte en CI.
 carte-france/assets/carte-france.js text eol=lf
+export-csv/assets/*.js text eol=lf

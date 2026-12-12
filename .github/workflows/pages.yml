@@ -27,10 +27,10 @@ jobs:
       - run: npm ci --no-audit --no-fund
       # Contrôle de l'échappement sur la source, avant toute publication
       - run: npm run check
-      # carte-france.js → carte-france.min.js + empreinte SRI ; index.html réécrit pour la charger
+      # Pour chaque widget : <widget>.js → <widget>.min.js + empreinte SRI ; index.html réécrit pour la charger
       - run: npm run build
-      # La source n'est pas publiée : seule la version minifiée est chargée par index.html
-      - run: rm carte-france/assets/carte-france.js
+      # Les sources ne sont pas publiées : seules les versions minifiées sont chargées par index.html
+      - run: rm carte-france/assets/carte-france.js export-csv/assets/export-csv.js
       - uses: actions/configure-pages@v5
       # Même construction Jekyll que la publication depuis la branche (README.md → page d'accueil, .md → .html)
       - uses: actions/jekyll-build-pages@v1
@@ -40,9 +40,11 @@ jobs:
       # Garde-fou : la page publiée charge bien la version minifiée, présente dans le site
       - name: Vérification du site
         run: |
-          grep -q 'src="assets/carte-france.min.js" integrity="sha384-' _site/carte-france/index.html
-          test -s _site/carte-france/assets/carte-france.min.js
-          test ! -e _site/carte-france/assets/carte-france.js
+          for w in carte-france export-csv; do
+            grep -q "src=\"assets/$w.min.js\" integrity=\"sha384-" "_site/$w/index.html"
+            test -s "_site/$w/assets/$w.min.js"
+            test ! -e "_site/$w/assets/$w.js"
+          done
       - uses: actions/upload-pages-artifact@v3
 
   deploy:
