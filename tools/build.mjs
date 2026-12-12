@@ -12,7 +12,7 @@
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { minify } from 'terser';
 import * as acorn from 'acorn';
@@ -44,10 +44,12 @@ export const sri = (buf) => `sha384-${createHash('sha384').update(buf).digest('b
  * Échoue si la balise attendue est absente ou présente plusieurs fois.
  */
 export function rewriteHtml(htmlText, srcName, minName, integrity) {
-  const tag = new RegExp(`<script src="assets/${srcName.replaceAll('.', '\\.')}"></script>`, 'g');
-  const n = (htmlText.match(tag) || []).length;
-  if (n !== 1) throw new Error(`balise <script src="assets/${srcName}"></script> trouvée ${n} fois (1 attendue)`);
-  return htmlText.replace(tag, `<script src="assets/${minName}" integrity="${integrity}"></script>`);
+  // Recherche de texte exacte (pas de regex : rien à échapper dans le nom du fichier)
+  const tag = `<script src="assets/${srcName}"></script>`;
+  const n = htmlText.split(tag).length - 1;
+  if (n !== 1) throw new Error(`balise ${tag} trouvée ${n} fois (1 attendue)`);
+  // Remplacement par fonction : un « $ » éventuel dans le texte inséré n'est pas interprété
+  return htmlText.replace(tag, () => `<script src="assets/${minName}" integrity="${integrity}"></script>`);
 }
 
 /**
@@ -84,8 +86,23 @@ export function missingHandlers(htmlText, min) {
   return actionNames(htmlText, min).filter((n) => !allowed.has(n));
 }
 
-async function main(dir = 'carte-france') {
-  const srcName = `${dir}.js`, minName = `${dir}.min.js`;
+/**
+ * Dossier d'un widget à partir de l'argument de la ligne de commande.
+ * Seul un nom simple est accepté (carte-france, export-csv…) : pas de chemin, pas de « .. »,
+ * pour que l'outil ne lise ni n'écrive jamais en dehors du dossier courant (racine du dépôt).
+ */
+export function widgetDir(name, root = process.cwd()) {
+  if (typeof name !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(name)) {
+    throw new Error(`nom de widget invalide : ${JSON.stringify(name)} (lettres minuscules, chiffres et tirets uniquement)`);
+  }
+  const dir = resolve(root, name);
+  if (relative(root, dir) !== name) throw new Error(`le widget ${name} doit être un dossier de ${root}`);
+  return dir;
+}
+
+async function main(name = 'carte-france') {
+  const dir = widgetDir(name);
+  const srcName = `${name}.js`, minName = `${name}.min.js`;
   const srcPath = join(dir, 'assets', srcName), minPath = join(dir, 'assets', minName), htmlPath = join(dir, 'index.html');
   const code = readFileSync(srcPath, 'utf8');
   const htmlText = readFileSync(htmlPath, 'utf8');
@@ -100,8 +117,8 @@ async function main(dir = 'carte-france') {
   const integrity = sri(buf);
   writeFileSync(htmlPath, rewriteHtml(htmlText, srcName, minName, integrity), 'utf8');
   const kb = (n) => `${(n / 1024).toFixed(1)} Ko`;
-  console.log(`✓ ${minPath} : ${kb(Buffer.byteLength(code))} → ${kb(buf.length)}`);
-  console.log(`✓ ${htmlPath} charge ${minName} (${integrity})`);
+  console.log(`✓ ${join(name, 'assets', minName)} : ${kb(Buffer.byteLength(code))} → ${kb(buf.length)}`);
+  console.log(`✓ ${join(name, 'index.html')} charge ${minName} (${integrity})`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

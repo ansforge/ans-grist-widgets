@@ -67,6 +67,8 @@ Pour chaque widget (`carte-france`, `export-csv` ; ajouter les suivants au scrip
    `<script src="assets/carte-france.min.js" integrity="sha384-…">`.
 
 Il modifie `index.html` : ne le lancer en local que sur une copie, et ne pas commiter le résultat.
+L'argument est un nom de widget simple (`node tools/build.mjs export-csv`, depuis la racine du dépôt) :
+tout chemin (`../…`, `/…`, `C:\…`) est refusé, l'outil n'écrit jamais en dehors du dossier courant.
 Tests : `tools/build.test.mjs` (inclus dans `npm run check`).
 
 **Prérequis GitHub (une fois)** : Settings → Pages → Build and deployment → Source : **GitHub Actions**.

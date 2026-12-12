@@ -20,5 +20,6 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci --no-audit --no-fund
+      # --ignore-scripts : aucun script d'installation des paquets n'est exécuté (aucune dépendance n'en a besoin)
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run check

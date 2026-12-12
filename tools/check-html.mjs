@@ -17,9 +17,39 @@ const HTML_SINKS = new Set(['innerHTML', 'outerHTML']);
 const HTML_SINK_CALLS = new Set(['insertAdjacentHTML', 'write', 'writeln', 'createContextualFragment']);
 const SINK_ALLOWED_IN = 'setHtml';                             // seule fonction autorisée à écrire innerHTML
 
-// Attribut gestionnaire d'événement dans une balise : <button onclick="…">, <img onerror=…>
-// (les valeurs d'attributs entre guillemets peuvent contenir > : title="a > b" onclick="…")
-const INLINE_HANDLER_RE = /<[a-zA-Z][\w-]*(?:\s+[^\s=>"']+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>"']+))?)*?\s+(on[a-z]+)\s*=/i;
+// Gestionnaires d'événement dans les balises : <button onclick="…">, <img onerror=…>.
+// Lecture attribut par attribut (les valeurs entre guillemets peuvent contenir > : title="a > b" onclick="…").
+const TAG_START_RE = /<[a-z][\w-]*/gi;                          // début de balise
+const ATTR_NAME_RE = /\s+([^\s=>"']+)/y;                        // nom d'attribut
+const ATTR_EQ_RE = /\s*=\s*/y;                                  // « = » qui suit le nom
+const ATTR_VALUE_RE = /"[^"]*"|'[^']*'|[^\s>"']+/y;             // valeur : "…", '…' ou sans guillemets
+const HANDLER_NAME_RE = /^on[a-z]+$/i;
+
+/** Premier gestionnaire on…= de chaque balise : [{ name, index }] (index : début de la balise). */
+export function inlineHandlers(text) {
+  const out = [];
+  for (const tag of text.matchAll(TAG_START_RE)) {
+    const name = firstHandler(text, tag.index + tag[0].length);
+    if (name) out.push({ name, index: tag.index });
+  }
+  return out;
+}
+// Parcourt les attributs à partir de pos ; renvoie le nom du premier gestionnaire, ou null en fin de balise
+function firstHandler(text, pos) {
+  for (;;) {
+    ATTR_NAME_RE.lastIndex = pos;
+    const attr = ATTR_NAME_RE.exec(text);
+    if (!attr) return null;
+    ATTR_EQ_RE.lastIndex = ATTR_NAME_RE.lastIndex;
+    const hasEq = ATTR_EQ_RE.test(text);
+    if (hasEq && HANDLER_NAME_RE.test(attr[1])) return attr[1];
+    pos = ATTR_NAME_RE.lastIndex;
+    if (!hasEq) continue;
+    ATTR_VALUE_RE.lastIndex = ATTR_EQ_RE.lastIndex;
+    if (!ATTR_VALUE_RE.test(text)) return null;            // « = » sans valeur : balise mal formée
+    pos = ATTR_VALUE_RE.lastIndex;
+  }
+}
 
 const isHtmlTag = (n) => n?.type === 'TaggedTemplateExpression' && n.tag.type === 'Identifier' && n.tag.name === 'html';
 const propName = (m) => (m.computed ? (m.property.type === 'Literal' ? m.property.value : null) : m.property.name);
@@ -137,8 +167,8 @@ export function checkSource(code, { lineOffset = 0 } = {}) {
     if (isHtmlTag(node)) {
       const { quasis, expressions } = node.quasi;
       // R4 — gestionnaire inline (onclick="…") : bloqué par la CSP, utiliser data-click / data-change…
-      const handler = quasis.map((q) => q.value.cooked ?? q.value.raw).join('x').match(INLINE_HANDLER_RE);
-      if (handler) report(node, 'R4', `Gestionnaire inline ${handler[1]}="…" interdit (CSP sans 'unsafe-inline') : utiliser data-click / data-change / data-input / data-keydown.`);
+      const [handler] = inlineHandlers(quasis.map((q) => q.value.cooked ?? q.value.raw).join('x'));
+      if (handler) report(node, 'R4', `Gestionnaire inline ${handler.name}="…" interdit (CSP sans 'unsafe-inline') : utiliser data-click / data-change / data-input / data-keydown.`);
       let prefix = '';
       expressions.forEach((expr, i) => {
         prefix += (quasis[i].value.cooked ?? quasis[i].value.raw);
@@ -186,8 +216,8 @@ export function checkPage(htmlText) {
     const scriptSrc = (/(?:^|;)\s*script-src\s+([^;]*)/i.exec(csp[1] ?? csp[2]) || [])[1] ?? '';
     if (/'unsafe-inline'/i.test(scriptSrc)) issues.push({ line: lineOf(csp.index), column: 1, rule: 'R8', message: 'script-src autorise \'unsafe-inline\' : tout script ou gestionnaire injecté s\'exécuterait. Utiliser data-click / data-change….' });
   }
-  for (const m of text.matchAll(new RegExp(INLINE_HANDLER_RE.source, 'gi'))) {
-    issues.push({ line: lineOf(m.index), column: 1, rule: 'R8', message: `Gestionnaire inline ${m[1]}="…" bloqué par la CSP : utiliser data-click / data-change / data-input / data-keydown.` });
+  for (const h of inlineHandlers(text)) {
+    issues.push({ line: lineOf(h.index), column: 1, rule: 'R8', message: `Gestionnaire inline ${h.name}="…" bloqué par la CSP : utiliser data-click / data-change / data-input / data-keydown.` });
   }
   for (const s of inlineScripts(text)) {
     if (s.code.trim()) issues.push({ line: s.lineOffset, column: 1, rule: 'R8', message: 'Script inline bloqué par la CSP : le placer dans un fichier assets/*.js.' });

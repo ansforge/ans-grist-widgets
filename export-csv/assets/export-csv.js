@@ -48,7 +48,7 @@ function bindActions(actions){
       const el=e.target instanceof Element?e.target.closest(`[data-${type}]`):null;
       if(!el||(type===`keydown`&&e.key!==`Enter`))return;
       const name=el.getAttribute(`data-${type}`);
-      const fn=Object.prototype.hasOwnProperty.call(actions,name)?actions[name]:null;
+      const fn=Object.hasOwn(actions,name)?actions[name]:null;
       if(typeof fn!==`function`){console.warn(`Action inconnue : ${name}`);return;}
       let list;
       try{list=el.dataset.args?JSON.parse(el.dataset.args):[];}catch(_){console.warn(`data-args invalide :`,el.dataset.args);return;}
@@ -179,14 +179,14 @@ function render(){
     setHtml(div,html`
       <div class="jrow">
         <span class="jnum">${k+2}</span>
-        <select aria-label="Table à joindre n°${k+2}" data-change="setJoin" data-args="${args(k,'table')}" data-arg="value">${optionsHtml(META.tables.filter(t=>t!==ST.base).map(t=>({value:t,label:t})),j.table,`— table à joindre —`)}</select>
+        <select aria-label="Table à joindre n°${k+2}" data-change="setJoin" data-args="${args(k,'table')}" data-arg="value">${optionsHtml(META.tables.filter(t=>t!==ST.base).map(t=>({value:t,label:t})),j.table,'— table à joindre —')}</select>
         <button class="del" title="Retirer cette table" data-click="removeJoin" data-args="${args(k)}">✕</button>
       </div>
       ${j.table&&html`<div class="jrow on">
         <span class="jlab">où</span>
-        <select aria-label="Colonne de jointure côté tables précédentes" data-change="setJoin" data-args="${args(k,'left')}" data-arg="value">${optionsHtml(leftOpts,j.left,`— colonne —`)}</select>
+        <select aria-label="Colonne de jointure côté tables précédentes" data-change="setJoin" data-args="${args(k,'left')}" data-arg="value">${optionsHtml(leftOpts,j.left,'— colonne —')}</select>
         <span class="jeq">=</span>
-        <select aria-label="Colonne de jointure dans ${j.table||'la table jointe'}" data-change="setJoin" data-args="${args(k,'right')}" data-arg="value">${optionsHtml(rightOpts,j.right,`— colonne —`)}</select>
+        <select aria-label="Colonne de jointure dans ${j.table||'la table jointe'}" data-change="setJoin" data-args="${args(k,'right')}" data-arg="value">${optionsHtml(rightOpts,j.right,'— colonne —')}</select>
       </div>
       <div class="jrow on">${colPicker(j.table)}</div>`}`);
     box.appendChild(div);
@@ -259,8 +259,8 @@ function serializeModel(){
   return{
     tables:tables.join(`, `),
     jointures:ST.joins.map(j=>`${j.table}: ${j.left} = ${j.right}`).join(`; `),
-    colonnes:tables.map(t=>`${t}: ${ST.cols[t]?ST.cols[t].join(`, `):`*`}`).join(`; `),
-    options:`jointure=${ST.joinType===`inner`?`interne`:`gauche`}; format=${ST.format}; neutraliser=${ST.safe?`oui`:`non`}`,
+    colonnes:tables.map(t=>`${t}: ${ST.cols[t]?ST.cols[t].join(', '):'*'}`).join(`; `),
+    options:`jointure=${ST.joinType==='inner'?'interne':'gauche'}; format=${ST.format}; neutraliser=${ST.safe?'oui':'non'}`,
   };
 }
 // Lit un modèle ; renvoie la configuration et la liste de ce qui a été ignoré (table ou colonne disparue…)
@@ -348,7 +348,7 @@ function applyModel(v){
   openCols.clear();
   render();
   if(!cfg.base)catMsg(`Le modèle « ${m.nom} » ne désigne aucune table existante.`,`err`);
-  else if(ignored.length)catMsg(`Modèle chargé ; éléments introuvables ignorés : ${ignored.join(`, `)}.`,`err`);
+  else if(ignored.length)catMsg(`Modèle chargé ; éléments introuvables ignorés : ${ignored.join(', ')}.`,`err`);
 }
 // Enregistre la configuration sous le nom saisi : met à jour le modèle de même nom, sinon en crée un
 async function saveModel(){
@@ -389,7 +389,7 @@ async function deleteModel(){
   renderModels();
   catMsg(`Modèle « ${m.nom} » supprimé.`,`ok`);
 }
-function catMsg(text,kind){const m=$(`model-msg`);m.textContent=text;m.className=`msg ${kind||``}`;m.style.display=text?`block`:`none`;}
+function catMsg(text,kind){const m=$(`model-msg`);m.textContent=text;m.className=`msg ${kind||''}`;m.style.display=text?`block`:`none`;}
 
 // ── Valeurs ───────────────────────────────────────────────
 // Date Grist : secondes depuis le 01/01/1970 (minuit UTC pour une date seule)
@@ -482,7 +482,8 @@ async function buildExport(){
 function csvCell(text,isText,sep){
   let s=text;
   if(ST.safe&&isText&&/^[=+\-@\t\r]/.test(s))s=`'`+s;
-  return /["\r\n]/.test(s)||s.includes(sep)?`"${s.replaceAll(`"`,`""`)}"`:s;
+  if(!/["\r\n]/.test(s)&&!s.includes(sep))return s;
+  return '"'+s.replaceAll('"','""')+'"';   // entre guillemets, guillemets doublés
 }
 function toCsv(exp){
   const sep=ST.format===`excel`?`;`:`,`;
