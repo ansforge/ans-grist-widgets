@@ -176,13 +176,21 @@ const selectedCols=t=>ST.cols[t]?colsOf(t).filter(c=>ST.cols[t].includes(c.id)):
 // Sélecteur de colonnes d'une table (repliable)
 function colPicker(t){
   const all=colsOf(t),sel=selectedCols(t),open=openCols.has(t);
-  return html`<div class="cpick">
-    <button class="clink" data-click="toggleColList" data-args="${args(t)}">${open?'▾':'▸'} Colonnes : ${sel.length}/${all.length}</button>
+  return html`<div class="cpick" data-table="${t}">
+    <button class="clink" data-click="toggleColList" data-args="${args(t)}">${open?'▾':'▸'} Colonnes : <span class="ccount">${sel.length}/${all.length}</span></button>
     ${open&&html`<span class="cact"><button class="clink" data-click="setAllCols" data-args="${args(t,true)}">toutes</button> · <button class="clink" data-click="setAllCols" data-args="${args(t,false)}">aucune</button></span>
     <div class="clist">${all.map(c=>html`<label class="citem"><input type="checkbox" ${sel.includes(c)&&'checked'} data-change="toggleCol" data-args="${args(t,c.id)}" data-arg="checked">${c.label}${c.label!==c.id&&html` <span class="muted">(${c.id})</span>`}</label>`)}</div>`}
   </div>`;
 }
+// Pickers de colonnes de la page, par table
+const pickersOf=t=>[...document.querySelectorAll(`.cpick`)].filter(p=>p.dataset.table===t);
 function render(){
+  // Position de défilement de chaque liste de colonnes, rétablie après reconstruction
+  const scrolls=new Map([...document.querySelectorAll(`.cpick`)].map(p=>[p.dataset.table,p.querySelector(`.clist`)?.scrollTop||0]));
+  renderLists();
+  for(const [t,top] of scrolls)for(const p of pickersOf(t)){const l=p.querySelector(`.clist`);if(l)l.scrollTop=top;}
+}
+function renderLists(){
   renderModels();
   setHtml($(`base`),optionsHtml(META.tables.map(t=>({value:t,label:t})),ST.base,`— choisir une table —`));
   if(ST.base)setHtml($(`base-cols`),colPicker(ST.base));else $(`base-cols`).replaceChildren();
@@ -241,7 +249,12 @@ function toggleCol(t,id,on){
   if(on)cur.add(id);else cur.delete(id);
   ST.cols[t]=cur.size===colsOf(t).length?null:colsOf(t).map(c=>c.id).filter(c=>cur.has(c));
   if(!ST.cols[t])delete ST.cols[t];
-  render();
+  // La case est déjà cochée par le clic : pas de reconstruction (la liste resterait sinon en haut),
+  // seuls le compteur et l'aperçu sont mis à jour
+  const pickers=pickersOf(t);
+  if(pickers.length>1){render();return;}   // même table jointe deux fois : les deux listes à resynchroniser
+  for(const p of pickers)p.querySelector(`.ccount`).textContent=`${selectedCols(t).length}/${colsOf(t).length}`;
+  schedulePreview();
 }
 function setAllCols(t,on){
   if(on){delete ST.cols[t];}else{ST.cols[t]=[];}   // pas d'entrée = toutes les colonnes
