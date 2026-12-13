@@ -91,15 +91,17 @@ let previewSeq=0;
 async function loadMeta(){
   const t=await grist.docApi.fetchTable(`_grist_Tables`);
   const c=await grist.docApi.fetchTable(`_grist_Tables_column`);
+  // Tables et colonnes inaccessibles à l'utilisateur (règles d'accès) : Grist garde la ligne de métadonnées
+  // mais vide son identifiant ; elles sont ignorées (sinon : lignes vides dans les listes)
   const tableOf={};
-  (t.id||[]).forEach((id,i)=>{tableOf[id]=String(t.tableId[i]);});
+  (t.id||[]).forEach((id,i)=>{const name=String(t.tableId[i]??``);if(name)tableOf[id]=name;});
   const colIdOf={};
-  (c.id||[]).forEach((id,i)=>{colIdOf[id]=String(c.colId[i]);});
+  (c.id||[]).forEach((id,i)=>{colIdOf[id]=String(c.colId[i]??``);});
   const cols={};
   (c.id||[]).forEach((_,i)=>{
     const table=tableOf[c.parentId[i]];if(!table)return;
-    const id=String(c.colId[i]);
-    if(id===`manualSort`||id.startsWith(`gristHelper_`))return;
+    const id=colIdOf[c.id[i]];
+    if(!id||id===`manualSort`||id.startsWith(`gristHelper_`))return;
     (cols[table]||(cols[table]=[])).push({
       id,label:String(c.label?.[i]||id),type:String(c.type?.[i]||`Any`),
       display:c.displayCol?.[i]?colIdOf[c.displayCol[i]]||null:null,

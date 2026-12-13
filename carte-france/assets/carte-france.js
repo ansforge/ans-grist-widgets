@@ -298,7 +298,8 @@ async function showConfig(){
   const msg=document.getElementById('cfg-msg');msg.className='';msg.style.display='none';
   try{
     const meta=await grist.docApi.fetchTable('_grist_Tables');
-    ALL_TABLES=(meta.tableId||[]).filter(id=>!String(id).startsWith('_')).map(id=>({id:String(id),label:String(id)}));
+    // Identifiant vide : table inaccessible à l'utilisateur (règles d'accès), masquée par Grist
+    ALL_TABLES=(meta.tableId||[]).map(id=>String(id??'')).filter(id=>id&&!id.startsWith('_')).map(id=>({id,label:id}));
     if(!ALL_TABLES.length)throw new Error('Aucune table trouvée');
     makeOpts(document.getElementById('cfg-depts'),ALL_TABLES,CFG.depts);
     makeOpts(document.getElementById('cfg-cats'),ALL_TABLES,CFG.cats);
