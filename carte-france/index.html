@@ -207,6 +207,12 @@
 
     ::-webkit-scrollbar{width:5px}
     ::-webkit-scrollbar-thumb{background:#ccc;border-radius:3px}
+    /* Préférence « réduire les animations » : pastilles agrandies sans transition, roue de chargement ralentie
+       (elle doit rester visible pour signaler le chargement) ; zoom et fondus de la carte : voir REDUCED_MOTION */
+    @media (prefers-reduced-motion: reduce){
+      .col-chip,.cdot{transition:none}
+      .spin{animation-duration:2.4s}
+    }
   </style>
 </head>
 <body>

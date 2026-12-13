@@ -69,55 +69,80 @@ function isConstant(n) {
 // Petit analyseur à états, suffisant pour les gabarits du widget (pas un parseur HTML complet).
 //   text | tag (entre deux attributs) | attr (valeur entre guillemets) | unquoted-attr | rawtext (<script>/<style>)
 function htmlContext(prefix) {
-  let state = 'text', tagName = '', closing = false, attr = '', quote = '', rawTag = '';
-  const ws = (c) => c === ' ' || c === '\n' || c === '\t' || c === '\r' || c === '\f';
-  for (let i = 0; i < prefix.length; i++) {
-    const c = prefix[i];
-    switch (state) {
-      case 'text': {
-        const m = /^<(\/?)([a-zA-Z][\w-]*)/.exec(prefix.slice(i, i + 64));
-        if (m) { closing = !!m[1]; tagName = m[2].toLowerCase(); i += m[0].length - 1; state = 'between'; }
-        break;
-      }
-      case 'rawtext':
-        if (prefix.slice(i, i + rawTag.length + 2).toLowerCase() === `</${rawTag}`) {
-          closing = true; tagName = rawTag; i += rawTag.length + 1; state = 'between';
-        }
-        break;
-      case 'between':
-        if (c === '>') state = !closing && (tagName === 'script' || tagName === 'style') ? (rawTag = tagName, 'rawtext') : 'text';
-        else if (!ws(c) && c !== '/') { attr = c; state = 'name'; }
-        break;
-      case 'name':
-        if (c === '=') state = 'beforeValue';
-        else if (c === '>') { i--; state = 'between'; }
-        else if (ws(c)) state = 'afterName';
-        else attr += c;
-        break;
-      case 'afterName':
-        if (c === '=') state = 'beforeValue';
-        else if (c === '>') { i--; state = 'between'; }
-        else if (!ws(c)) { attr = c; state = 'name'; }
-        break;
-      case 'beforeValue':
-        if (c === '"' || c === "'") { quote = c; state = 'quoted'; }
-        else if (!ws(c)) state = 'unquoted';
-        break;
-      case 'quoted':
-        if (c === quote) state = 'between';
-        break;
-      case 'unquoted':
-        if (ws(c)) state = 'between';
-        else if (c === '>') { i--; state = 'between'; }
-        break;
-    }
-  }
-  if (state === 'rawtext') return { kind: 'rawtext', tag: rawTag };
-  if (state === 'quoted') return { kind: 'attr', name: attr.toLowerCase() };
-  if (state === 'beforeValue' || state === 'unquoted') return { kind: 'unquoted-attr' };
-  if (state === 'text') return { kind: 'text' };
-  return { kind: 'tag' };
+  const s = { state: 'text', tagName: '', closing: false, attr: '', quote: '', rawTag: '' };
+  let i = 0;
+  while (i < prefix.length) i = CONTEXT_STEPS[s.state](s, prefix, i) + 1;
+  return (CONTEXT_RESULTS[s.state] ?? CONTEXT_TAG)(s);
 }
+const isWs = (c) => c === ' ' || c === '\n' || c === '\t' || c === '\r' || c === '\f';
+const TAG_OPEN_RE = /^<(\/?)([a-zA-Z][\w-]*)/;
+// Un pas de l'analyseur par état : lit le caractère prefix[i] (ou plus loin), met à jour s,
+// renvoie l'indice du dernier caractère consommé (i - 1 : le caractère sera relu dans le nouvel état)
+const CONTEXT_STEPS = {
+  text(s, prefix, i) {
+    const m = TAG_OPEN_RE.exec(prefix.slice(i, i + 64));
+    if (!m) return i;
+    s.closing = !!m[1]; s.tagName = m[2].toLowerCase(); s.state = 'between';
+    return i + m[0].length - 1;
+  },
+  rawtext(s, prefix, i) {
+    if (prefix.slice(i, i + s.rawTag.length + 2).toLowerCase() !== `</${s.rawTag}`) return i;
+    s.closing = true; s.tagName = s.rawTag; s.state = 'between';
+    return i + s.rawTag.length + 1;
+  },
+  between(s, prefix, i) {
+    const c = prefix[i];
+    if (c === '>') endOfTag(s);
+    else if (!isWs(c) && c !== '/') { s.attr = c; s.state = 'name'; }
+    return i;
+  },
+  name(s, prefix, i) {
+    const c = prefix[i];
+    if (c === '>') { s.state = 'between'; return i - 1; }
+    if (c === '=') s.state = 'beforeValue';
+    else if (isWs(c)) s.state = 'afterName';
+    else s.attr += c;
+    return i;
+  },
+  afterName(s, prefix, i) {
+    const c = prefix[i];
+    if (c === '>') { s.state = 'between'; return i - 1; }
+    if (c === '=') s.state = 'beforeValue';
+    else if (!isWs(c)) { s.attr = c; s.state = 'name'; }
+    return i;
+  },
+  beforeValue(s, prefix, i) {
+    const c = prefix[i];
+    if (c === '"' || c === "'") { s.quote = c; s.state = 'quoted'; }
+    else if (!isWs(c)) s.state = 'unquoted';
+    return i;
+  },
+  quoted(s, prefix, i) {
+    if (prefix[i] === s.quote) s.state = 'between';
+    return i;
+  },
+  unquoted(s, prefix, i) {
+    const c = prefix[i];
+    if (c === '>') { s.state = 'between'; return i - 1; }
+    if (isWs(c)) s.state = 'between';
+    return i;
+  },
+};
+// Fin de balise : contenu brut après <script>/<style> ouvrant, texte sinon
+function endOfTag(s) {
+  const raw = !s.closing && (s.tagName === 'script' || s.tagName === 'style');
+  if (raw) s.rawTag = s.tagName;
+  s.state = raw ? 'rawtext' : 'text';
+}
+// Contexte renvoyé selon l'état final (entre deux attributs, nom d'attribut… : 'tag')
+const CONTEXT_TAG = () => ({ kind: 'tag' });
+const CONTEXT_RESULTS = {
+  rawtext: (s) => ({ kind: 'rawtext', tag: s.rawTag }),
+  quoted: (s) => ({ kind: 'attr', name: s.attr.toLowerCase() }),
+  beforeValue: () => ({ kind: 'unquoted-attr' }),
+  unquoted: () => ({ kind: 'unquoted-attr' }),
+  text: () => ({ kind: 'text' }),
+};
 
 /**
  * Analyse un code JavaScript et renvoie la liste des violations.
@@ -227,7 +252,31 @@ export function checkPage(htmlText) {
 
 /** Code à contrôler d'un fichier : le fichier entier pour un .js / .mjs, ses scripts inline pour un .html. */
 export function scriptsOf(file, text) {
-  return /\.m?js$/i.test(file) ? [{ code: text, lineOffset: 0 }] : inlineScripts(text);
+  return JS_FILE_RE.test(file) ? [{ code: text, lineOffset: 0 }] : inlineScripts(text);
+}
+const JS_FILE_RE = /\.m?js$/i;
+
+/**
+ * Violations d'un fichier : son code, puis (page .html) les règles de la page.
+ * error : erreur d'analyse ; issues contient alors les violations trouvées avant l'erreur.
+ */
+function fileIssues(file) {
+  const text = readFileSync(file, 'utf8');
+  const issues = [];
+  try {
+    for (const { code, lineOffset } of scriptsOf(file, text)) issues.push(...checkSource(code, { lineOffset }));
+    if (!JS_FILE_RE.test(file)) issues.push(...checkPage(text));
+  } catch (error) {
+    return { issues, error };
+  }
+  return { issues, error: null };
+}
+
+// Une violation par ligne ; annotation d'erreur dans GitHub Actions
+function formatIssue(file, i, gha) {
+  return gha
+    ? `::error file=${file},line=${i.line},col=${i.column},title=${i.rule}::${i.message}`
+    : `${file}:${i.line}:${i.column}  ${i.rule}  ${i.message}`;
 }
 
 function main(files) {
@@ -235,20 +284,10 @@ function main(files) {
   const gha = !!process.env.GITHUB_ACTIONS;
   let total = 0;
   for (const file of files) {
-    const text = readFileSync(file, 'utf8');
-    const units = [...scriptsOf(file, text)];
-    if (!/\.m?js$/i.test(file)) units.push({ page: true });
-    for (const { code, lineOffset, page } of units) {
-      let issues;
-      try { issues = page ? checkPage(text) : checkSource(code, { lineOffset }); }
-      catch (e) { console.error(`${file}: erreur d'analyse JavaScript : ${e.message}`); return 2; }
-      for (const i of issues) {
-        console.log(gha
-          ? `::error file=${file},line=${i.line},col=${i.column},title=${i.rule}::${i.message}`
-          : `${file}:${i.line}:${i.column}  ${i.rule}  ${i.message}`);
-      }
-      total += issues.length;
-    }
+    const { issues, error } = fileIssues(file);
+    for (const i of issues) console.log(formatIssue(file, i, gha));
+    if (error) { console.error(`${file}: erreur d'analyse JavaScript : ${error.message}`); return 2; }
+    total += issues.length;
   }
   console.log(total ? `\n✗ ${total} violation(s) — voir tools/README.md` : `✓ Construction du HTML conforme (${files.join(', ')})`);
   return total ? 1 : 0;

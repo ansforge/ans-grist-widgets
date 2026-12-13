@@ -81,7 +81,7 @@ function fmtVal(raw){return typeof raw===`number`?raw.toLocaleString(`fr-FR`,{ma
 // Entrée d'échelle d'un département pour une catégorie à valeurs : null si non affecté.
 // exact = la valeur saisie est exactement un niveau (sinon elle a été rattachée au niveau supérieur)
 function deptScaleEntry(d,cat){
-  if(!d||!d.catIds.includes(cat._id))return null;
+  if(!d?.catIds.includes(cat._id))return null;
   const raw=d.catVals[cat._id],key=valKey(raw),entry=scaleLevel(cat.scale,raw);
   return{key:entry?entry.key:key,raw,entry,exact:!!entry&&entry.key===key};
 }
@@ -149,7 +149,7 @@ function bindActions(actions){
 }
 // Emojis à afficher pour un département (catégories emoji actives auxquelles il appartient)
 function deptEmojis(code){
-  const d=APP.depts[code];if(!d||!d.visible)return [];
+  const d=APP.depts[code];if(!d?.visible)return [];
   return activeEmoCats().filter(c=>d.catIds.includes(c._id)).map(c=>c.emoji);
 }
 
@@ -177,7 +177,7 @@ function applySplits(feats){
     const code=String(f.properties?.code||``);
     if(SPLIT_PARENTS.includes(code)&&isSplit(code)){
       for(const half of [`${code}A`,`${code}B`]){
-        const h=JSON.parse(JSON.stringify(SPLIT_GEOJSON[half]));
+        const h=structuredClone(SPLIT_GEOJSON[half]);
         h.properties.nom=APP.depts[half]?.nom||half;
         out.push(h);
       }
@@ -264,7 +264,11 @@ function makeOpts(sel,list,current){
 async function loadTableCols(tableId){
   if(!tableId||TABLE_COLS[tableId])return;
   try{const t=await grist.docApi.fetchTable(tableId);TABLE_COLS[tableId]=Object.keys(t).filter(k=>k!=='id'&&k!=='manualSort');}
-  catch(_){TABLE_COLS[tableId]=[];}
+  catch(e){
+    // Table illisible : aucune colonne proposée (les appelants lisent TABLE_COLS[id]||[]).
+    // Rien n'est mémorisé, pour réessayer à la prochaine ouverture de la configuration.
+    console.warn(`Colonnes de la table ${tableId} :`,e.message);
+  }
 }
 async function onCfgTableChange(){
   const dcId=document.getElementById('cfg-dc').value;
@@ -333,10 +337,13 @@ let editingCatId=null; // catégorie en cours d'édition
 // ── Maps ──────────────────────────────────────────────────
 let mainMap,geoLayer;
 const mMaps={},mLayers={};
-const MAP_OPT={zoomControl:false,dragging:false,scrollWheelZoom:false,doubleClickZoom:false,touchZoom:false,attributionControl:false};
+// Préférence « réduire les animations » du système : zoom et fondus de Leaflet désactivés (changement immédiat)
+const REDUCED_MOTION=globalThis.matchMedia?.(`(prefers-reduced-motion: reduce)`).matches===true;
+const MOTION_OPT=REDUCED_MOTION?{zoomAnimation:false,fadeAnimation:false,markerZoomAnimation:false}:{};
+const MAP_OPT={zoomControl:false,dragging:false,scrollWheelZoom:false,doubleClickZoom:false,touchZoom:false,attributionControl:false,...MOTION_OPT};
 
 function initMaps(){
-  mainMap=L.map('map',{zoomControl:true,attributionControl:false}).setView([46.5,2.5],6);
+  mainMap=L.map('map',{zoomControl:true,attributionControl:false,...MOTION_OPT}).setView([46.5,2.5],6);
   for(const[code,cfg]of Object.entries(DT))
     mMaps[code]=L.map(cfg.el,MAP_OPT);
   // Calque dédié au contour de région : au-dessus des départements, sous les numéros, sans capter la souris
@@ -462,7 +469,7 @@ async function loadGeoJSON(){
 
   // 2. Utiliser les GeoJSON DOM-TOM embarqués (aucune requête réseau)
   const domtomFeats=Object.entries(DT_GEOJSON).map(([code,feat])=>{
-    const f=JSON.parse(JSON.stringify(feat));
+    const f=structuredClone(feat);
     if(!f.properties)f.properties={};
     f.properties.code=code;
     f.properties.nom=APP.depts[code]?.nom||code;
@@ -553,7 +560,8 @@ function renderMap(geojson){
     const layer=L.geoJSON({type:'FeatureCollection',features:[feat]},{style:f=>getStyle(f),onEachFeature:makeOnEach()}).addTo(mMaps[code]);
     mLayers[code]=layer;
     // Auto-zoom sur le département
-    try{mMaps[code].fitBounds(layer.getBounds(),{padding:[4,4]});}catch(_){}
+    try{mMaps[code].fitBounds(layer.getBounds(),{padding:[4,4]});}
+    catch(_){/* contour absent du GeoJSON : emprise invalide, l'encart garde sa vue par défaut */}
     mMaps[code].invalidateSize();
   }
   buildLabels();
@@ -569,39 +577,50 @@ function refresh(){
 
 // ── Légende ───────────────────────────────────────────────
 function renderLegend(){
-  const el=document.getElementById('li');
-  // Nombre de départements affectés à une catégorie
   const depts=Object.values(APP.depts);
-  const count=c=>depts.filter(d=>d.catIds.includes(c._id)).length;
-  const cnt=n=>html`<span class="lc">${n}</span>`;
   // Les catégories emoji sont indépendantes du mode de coloration : toujours listées
-  const emoLegend=activeEmoCats().map(c=>html`<div class="lr"><div class="ld emo">${c.emoji}</div>${cnt(count(c))}${c.nom}</div>`);
-  if(APP.mode==='unique'){setHtml(el,html`<div class="lr"><div class="ld" style="background:${APP.uniqueColor}"></div>Tous visibles</div>${emoLegend}`);return;}
-  if(APP.mode==='choropleth'){setHtml(el,html`<div style="height:10px;width:110px;border-radius:3px;background:linear-gradient(to right,${APP.choroLow},${APP.choroHigh});margin-bottom:3px"></div><div style="display:flex;justify-content:space-between;font-size:9px;color:#888"><span>min</span><span>max</span></div>${emoLegend}`);return;}
-  // Catégorie à valeurs : une ligne par valeur de l'échelle, affichée seule
+  const emoLegend=activeEmoCats().map(c=>html`<div class="lr"><div class="ld emo">${c.emoji}</div>${legendCount(deptCount(depts,c))}${c.nom}</div>`);
+  setHtml(document.getElementById('li'),legendBody(depts,emoLegend));
+}
+const legendCount=n=>html`<span class="lc">${n}</span>`;
+// Nombre de départements affectés à une catégorie
+const deptCount=(depts,c)=>depts.filter(d=>d.catIds.includes(c._id)).length;
+// Contenu de la légende selon le mode de coloration
+function legendBody(depts,emoLegend){
+  if(APP.mode==='unique')return html`<div class="lr"><div class="ld" style="background:${APP.uniqueColor}"></div>Tous visibles</div>${emoLegend}`;
+  if(APP.mode==='choropleth')return html`<div style="height:10px;width:110px;border-radius:3px;background:linear-gradient(to right,${APP.choroLow},${APP.choroHigh});margin-bottom:3px"></div><div style="display:flex;justify-content:space-between;font-size:9px;color:#888"><span>min</span><span>max</span></div>${emoLegend}`;
   const vc=activeValCat();
-  if(vc){
-    const counts=new Map();let unknown=0;
-    for(const d of depts){
-      const r=deptScaleEntry(d,vc);
-      if(!r)continue;
-      if(r.entry){counts.set(r.key,(counts.get(r.key)||0)+1);}else{unknown++;}
-    }
-    const rows=vc.scale.map(s=>html`<div class="lr"><div class="ld" style="background:${s.color||UNKNOWN_VAL_COLOR}"></div>${cnt(counts.get(s.key)||0)}${levelRange(vc.scale,s)}${s.label&&html`<span class="lv">– ${s.label}</span>`}</div>`);
-    if(unknown)rows.push(html`<div class="lr"><div class="ld" style="background:${UNKNOWN_VAL_COLOR}"></div>${cnt(unknown)}<i>Hors échelle</i></div>`);
-    const hidden=APP.cats.filter(c=>c.active).length-1;
-    setHtml(el,html`<div class="lt">${vc.nom}</div>${rows}${hidden>0&&html`<div class="lnote">${hidden} autre(s) catégorie(s) cochée(s) masquée(s)</div>`}`);
-    return;
+  return vc?valueLegend(vc,depts):colorLegend(depts,emoLegend);
+}
+// Catégorie à valeurs : une ligne par valeur de l'échelle, affichée seule
+function valueLegend(vc,depts){
+  const{counts,unknown}=scaleCounts(vc,depts);
+  const rows=vc.scale.map(s=>html`<div class="lr"><div class="ld" style="background:${s.color||UNKNOWN_VAL_COLOR}"></div>${legendCount(counts.get(s.key)||0)}${levelRange(vc.scale,s)}${s.label&&html`<span class="lv">– ${s.label}</span>`}</div>`);
+  if(unknown)rows.push(html`<div class="lr"><div class="ld" style="background:${UNKNOWN_VAL_COLOR}"></div>${legendCount(unknown)}<i>Hors échelle</i></div>`);
+  const hidden=APP.cats.filter(c=>c.active).length-1;
+  return html`<div class="lt">${vc.nom}</div>${rows}${hidden>0&&html`<div class="lnote">${hidden} autre(s) catégorie(s) cochée(s) masquée(s)</div>`}`;
+}
+// Départements par niveau de l'échelle (clé du niveau → nombre) et hors échelle
+function scaleCounts(vc,depts){
+  const counts=new Map();let unknown=0;
+  for(const d of depts){
+    const r=deptScaleEntry(d,vc);
+    if(!r)continue;
+    if(r.entry){counts.set(r.key,(counts.get(r.key)||0)+1);}else{unknown++;}
   }
+  return{counts,unknown};
+}
+// Catégories couleur actives, avec la ligne « Cumul » s'il y en a plusieurs
+function colorLegend(depts,emoLegend){
   const active=activeColorCats();
-  if(!active.length&&!emoLegend.length){setHtml(el,html`<span style="color:#aaa;font-size:10px">Aucune catégorie active</span>`);return;}
-  const rows=active.map(c=>html`<div class="lr"><div class="ld" style="background:${col(c.couleur)||NAMED.bleu}"></div>${cnt(count(c))}${c.nom}</div>`);
+  if(!active.length&&!emoLegend.length)return html`<span style="color:#aaa;font-size:10px">Aucune catégorie active</span>`;
+  const rows=active.map(c=>html`<div class="lr"><div class="ld" style="background:${col(c.couleur)||NAMED.bleu}"></div>${legendCount(deptCount(depts,c))}${c.nom}</div>`);
   if(active.length>1&&APP.useCumul){
     // Cumul : départements présents dans au moins deux catégories couleur actives
     const nCumul=depts.filter(d=>active.filter(c=>d.catIds.includes(c._id)).length>1).length;
-    rows.push(html`<div class="lr"><div class="ld" style="background:${APP.cumulColor};border-style:dashed"></div>${cnt(nCumul)}<i>Cumul</i></div>`);
+    rows.push(html`<div class="lr"><div class="ld" style="background:${APP.cumulColor};border-style:dashed"></div>${legendCount(nCumul)}<i>Cumul</i></div>`);
   }
-  setHtml(el,html`${rows}${emoLegend}`);
+  return html`${rows}${emoLegend}`;
 }
 
 // ── Catégories : rendu + édition ──────────────────────────
@@ -630,69 +649,80 @@ function renderCats(){
   // Formulaire d'édition en cours : conservé tel quel lors d'un rafraîchissement (saisie non perdue)
   const keep=editingCatId===null?null:[...el.querySelectorAll('.cat-edit-row')].find(n=>n.dataset.cat===String(editingCatId))||null;
   el.replaceChildren();
-  // Plusieurs catégories cochées dans Grist dont une à valeurs : seule celle-ci est affichée
-  const vc=activeValCat();
-  if(vc&&APP.cats.filter(c=>c.active).length>1){
-    const warn=document.createElement('div');warn.className='cwarn';
-    setHtml(warn,html`⚠️ « ${vc.nom} » est une catégorie à valeurs : elle est affichée seule, les autres catégories cochées sont masquées.`);
-    el.appendChild(warn);
-  }
+  const warn=valCatWarning();
+  if(warn)el.appendChild(warn);
   for(const cat of APP.cats){
-    const co=col(cat.couleur);
-    const coD=co||'#bbb';
-    if(editingCatId===cat._id){
-      if(keep){el.appendChild(keep);continue;}
-      // Mode édition inline
-      const div=document.createElement('div');
-      div.className='cat-edit-row';
-      div.dataset.cat=String(cat._id);
-      setHtml(div,html`
-        <input type="text" id="edit-cat-name" value="${cat.nom}" placeholder="Nom de la catégorie" aria-label="Nom de la catégorie">
-        <div class="col-row">${colorChips(co||'')}</div>
-        <div style="display:flex;align-items:center;gap:5px;font-size:10px;color:#666">
-          <label for="edit-hex">HEX :</label> <input type="text" class="col-hex" id="edit-hex" value="${co||cat.couleur||''}" placeholder="#3498db" data-input="clearChipSelection">
-        </div>
-        <div style="display:flex;align-items:center;gap:5px;font-size:10px;color:#666">
-          <label for="edit-emoji">Emoji :</label> <input type="text" class="col-hex" id="edit-emoji" style="width:52px;font-size:13px;font-family:inherit" value="${cat.emoji||''}" placeholder="🐄">
-          <span>si renseigné, remplace la couleur</span>
-        </div>
-        ${isColsFormat()&&html`<div style="display:flex;align-items:center;gap:5px;font-size:10px;color:#666">
-          <label for="edit-src">Colonne source :</label> <select id="edit-src" style="flex:1;min-width:0;font-size:11px">
-            <option value="">— aucune —</option>
-            ${cat.colonne&&!cat.srcCol&&html`<option value="${cat.colonne}" selected>${cat.colonne} (introuvable)</option>`}
-            ${APP.wideCols.filter(c=>c.id!==APP.wideDeptCol).map(c=>html`<option value="${c.id}" ${c.id===cat.srcCol&&'selected'}>${c.label}${c.label!==c.id&&' ('+c.id+')'}</option>`)}
-          </select>
-        </div>`}
-        <div class="sv-box">
-          <div class="sv-hd">Valeurs <span>si renseignées : une couleur par valeur, catégorie affichée seule</span></div>
-          <div id="edit-scale"></div>
-          <div class="sv-btns">
-            <button class="btn-sm" data-click="addScaleRow">+ Valeur</button>
-            <button class="btn-sm" data-click="fillDefaultScale" title="Remplace par une échelle 1 à 5 du jaune au rouge">Échelle 1–5</button>
-          </div>
-        </div>
-        <div class="cat-edit-btns">
-          <button class="btn-sm" data-click="cancelEdit">Annuler</button>
-          <button class="btn-sm ok" data-click="saveCatEdit" data-args="${args(cat._id)}">✓ Enregistrer</button>
-        </div>`);
-      el.appendChild(div);
-      for(const s of cat.scale)addScaleRow(s.value,s.color||UNKNOWN_VAL_COLOR,s.label);
-    }else{
-      const row=document.createElement('div');
-      row.className='cr'+(cat.active?' on':'');
-      setHtml(row,html`
-        <input type="checkbox" class="cchk" ${cat.active&&'checked'} aria-label="Afficher la catégorie ${cat.nom}" data-change="toggleCat" data-args="${args(cat._id)}" data-arg="checked">
-        ${catSwatch(cat,co,coD)}
-        <span class="cn" title="${cat.nom}">${cat.nom}</span>
-        ${isValCat(cat)&&html`<span class="cvb" title="Catégorie à valeurs : affichée seule">${cat.scale.length} val.</span>`}
-        ${!co&&!isEmoCat(cat)&&!isValCat(cat)&&html`<span style="font-size:9px;color:#e74c3c" title="Couleur non reconnue: ${cat.couleur}. Cliquez ✏️ pour corriger.">⚠️</span>`}
-        ${isColsFormat()&&!cat.srcCol&&html`<span style="font-size:9px;color:#e67e22" title="${srcWarning(cat)} Cliquez ✏️ pour choisir la colonne source.">⚠️</span>`}
-        <button class="cedit" data-click="startEditCat" data-args="${args(cat._id)}" title="Éditer nom/couleur/emoji/valeurs">✏️</button>`);
-      el.appendChild(row);
-    }
+    if(editingCatId!==cat._id)el.appendChild(catRow(cat));
+    else if(keep)el.appendChild(keep);
+    else appendCatEditRow(el,cat);
   }
 }
-
+// Plusieurs catégories cochées dans Grist dont une à valeurs : seule celle-ci est affichée
+function valCatWarning(){
+  const vc=activeValCat();
+  if(!vc||APP.cats.filter(c=>c.active).length<=1)return null;
+  const warn=document.createElement('div');warn.className='cwarn';
+  setHtml(warn,html`⚠️ « ${vc.nom} » est une catégorie à valeurs : elle est affichée seule, les autres catégories cochées sont masquées.`);
+  return warn;
+}
+// Ligne d'une catégorie : case à cocher, pastille, nom, indicateurs, bouton d'édition
+function catRow(cat){
+  const co=col(cat.couleur);
+  const row=document.createElement('div');
+  row.className='cr'+(cat.active?' on':'');
+  setHtml(row,html`
+    <input type="checkbox" class="cchk" ${cat.active&&'checked'} aria-label="Afficher la catégorie ${cat.nom}" data-change="toggleCat" data-args="${args(cat._id)}" data-arg="checked">
+    ${catSwatch(cat,co,co||'#bbb')}
+    <span class="cn" title="${cat.nom}">${cat.nom}</span>
+    ${isValCat(cat)&&html`<span class="cvb" title="Catégorie à valeurs : affichée seule">${cat.scale.length} val.</span>`}
+    ${!co&&!isEmoCat(cat)&&!isValCat(cat)&&html`<span style="font-size:9px;color:#e74c3c" title="Couleur non reconnue: ${cat.couleur}. Cliquez ✏️ pour corriger.">⚠️</span>`}
+    ${isColsFormat()&&!cat.srcCol&&html`<span style="font-size:9px;color:#e67e22" title="${srcWarning(cat)} Cliquez ✏️ pour choisir la colonne source.">⚠️</span>`}
+    <button class="cedit" data-click="startEditCat" data-args="${args(cat._id)}" title="Éditer nom/couleur/emoji/valeurs">✏️</button>`);
+  return row;
+}
+// Formulaire d'édition inline d'une catégorie (ajouté à el, puis rempli avec l'échelle de valeurs)
+function appendCatEditRow(el,cat){
+  const co=col(cat.couleur);
+  const div=document.createElement('div');
+  div.className='cat-edit-row';
+  div.dataset.cat=String(cat._id);
+  setHtml(div,html`
+    <input type="text" id="edit-cat-name" value="${cat.nom}" placeholder="Nom de la catégorie" aria-label="Nom de la catégorie">
+    <div class="col-row">${colorChips(co||'')}</div>
+    <div style="display:flex;align-items:center;gap:5px;font-size:10px;color:#666">
+      <label for="edit-hex">HEX :</label> <input type="text" class="col-hex" id="edit-hex" value="${co||cat.couleur||''}" placeholder="#3498db" data-input="clearChipSelection">
+    </div>
+    <div style="display:flex;align-items:center;gap:5px;font-size:10px;color:#666">
+      <label for="edit-emoji">Emoji :</label> <input type="text" class="col-hex" id="edit-emoji" style="width:52px;font-size:13px;font-family:inherit" value="${cat.emoji||''}" placeholder="🐄">
+      <span>si renseigné, remplace la couleur</span>
+    </div>
+    ${isColsFormat()&&srcColSelect(cat)}
+    <div class="sv-box">
+      <div class="sv-hd">Valeurs <span>si renseignées : une couleur par valeur, catégorie affichée seule</span></div>
+      <div id="edit-scale"></div>
+      <div class="sv-btns">
+        <button class="btn-sm" data-click="addScaleRow">+ Valeur</button>
+        <button class="btn-sm" data-click="fillDefaultScale" title="Remplace par une échelle 1 à 5 du jaune au rouge">Échelle 1–5</button>
+      </div>
+    </div>
+    <div class="cat-edit-btns">
+      <button class="btn-sm" data-click="cancelEdit">Annuler</button>
+      <button class="btn-sm ok" data-click="saveCatEdit" data-args="${args(cat._id)}">✓ Enregistrer</button>
+    </div>`);
+  el.appendChild(div);
+  // Lignes de l'échelle ajoutées une fois le formulaire dans la page (#edit-scale)
+  for(const s of cat.scale)addScaleRow(s.value,s.color||UNKNOWN_VAL_COLOR,s.label);
+}
+// Format en colonnes : choix de la colonne source de la catégorie
+function srcColSelect(cat){
+  return html`<div style="display:flex;align-items:center;gap:5px;font-size:10px;color:#666">
+      <label for="edit-src">Colonne source :</label> <select id="edit-src" style="flex:1;min-width:0;font-size:11px">
+        <option value="">— aucune —</option>
+        ${cat.colonne&&!cat.srcCol&&html`<option value="${cat.colonne}" selected>${cat.colonne} (introuvable)</option>`}
+        ${APP.wideCols.filter(c=>c.id!==APP.wideDeptCol).map(c=>html`<option value="${c.id}" ${c.id===cat.srcCol&&'selected'}>${c.label}${c.label!==c.id&&' ('+c.id+')'}</option>`)}
+      </select>
+    </div>`;
+}
 // Pastille d'une catégorie à valeurs : bandes des couleurs de l'échelle
 function scaleGradient(scale){
   const n=scale.length;
@@ -700,8 +730,9 @@ function scaleGradient(scale){
   return `linear-gradient(to right,${stops.join(',')})`;
 }
 // Éditeur d'échelle (formulaire d'édition d'une catégorie)
+// (couleur saisie illisible par chroma : couleur des valeurs inconnues)
 function toHex6(c){try{return chroma(c).hex(`rgb`);}catch(_){return UNKNOWN_VAL_COLOR;}}
-// Couleur de texte lisible sur un fond donné
+// Couleur de texte lisible sur un fond donné (fond illisible par chroma : texte foncé)
 function textOn(bg){try{return chroma(bg).luminance()<0.35?`#fff`:`#222`;}catch(_){return `#222`;}}
 function addScaleRow(value=``,color=``,label=``){
   const box=document.getElementById(`edit-scale`);if(!box)return;
@@ -745,57 +776,48 @@ function rgbToHex(rgb){
 }
 async function saveCatEdit(catId){
   const name=document.getElementById('edit-cat-name').value.trim();
-  const hexInput=document.getElementById('edit-hex').value.trim();
-  // Chercher si une chip est sélectionnée
-  const selChip=document.querySelector('.col-chip.sel');
-  const chosenHex=selChip?selChip.style.backgroundColor:(hexInput||null);
-  const finalColor=chosenHex?.startsWith('rgb')?rgbToHex(chosenHex):(chosenHex||null);
-  // Chercher le nom de la couleur correspondant au hex
-  const colName=Object.entries(NAMED).find(([,v])=>v===finalColor)?.[0]||finalColor||'';
   const emoji=document.getElementById('edit-emoji').value.trim();
   catMsg('');
   if(!name){catMsg('Le nom ne peut pas être vide.');return;}
   let scale;
   try{scale=readScaleEditor();}catch(e){catMsg(e.message);return;}
   const scaleText=serializeScale(scale);
-  const updates={};
-  const actions=[];
   // Colonnes réelles de la table des catégories (nom, Nom, name… / couleur, color…), créées si absentes
-  if(APP.colNom)updates[APP.colNom]=name;
-  else{actions.push(['AddColumn',CFG.cats,'nom',{type:'Text'}]);updates.nom=name;}
-  if(colName){
-    if(APP.colCol)updates[APP.colCol]=colName;
-    else{actions.push(['AddColumn',CFG.cats,'couleur',{type:'Text'}]);updates.couleur=colName;}
-  }
-  if(APP.colEmoji)updates[APP.colEmoji]=emoji;
-  else if(emoji){
-    // Colonne absente : on la crée à la volée dans la table des catégories
-    actions.push(['AddColumn',CFG.cats,'emoji',{type:'Text'}]);
-    updates.emoji=emoji;
-  }
-  if(APP.colScale)updates[APP.colScale]=scaleText;
-  else if(scaleText){
-    actions.push(['AddColumn',CFG.cats,'valeurs',{type:'Text'}]);
-    updates.valeurs=scaleText;
-  }
+  const updates={},actions=[];
+  catField(updates,actions,APP.colNom,'nom',name);
+  const colName=editedColorName();
+  if(colName)catField(updates,actions,APP.colCol,'couleur',colName);
+  catField(updates,actions,APP.colEmoji,'emoji',emoji);
+  catField(updates,actions,APP.colScale,'valeurs',scaleText);
   // Format en colonnes : colonne source de la catégorie
   const srcSel=document.getElementById('edit-src');
-  if(srcSel){
-    if(APP.colSrc)updates[APP.colSrc]=srcSel.value;
-    else if(srcSel.value){
-      actions.push(['AddColumn',CFG.cats,'colonne',{type:'Text'}]);
-      updates.colonne=srcSel.value;
-    }
-  }
+  if(srcSel)catField(updates,actions,APP.colSrc,'colonne',srcSel.value);
   // Devenue catégorie à valeurs alors qu'elle est cochée : elle doit s'afficher seule
-  const cat=APP.cats.find(c=>c._id===catId);
-  if(scaleText&&cat?.active)actions.push(...exclusivityActions(catId,true));
+  if(scaleText&&APP.cats.find(c=>c._id===catId)?.active)actions.push(...exclusivityActions(catId,true));
   actions.push(['UpdateRecord',CFG.cats,catId,updates]);
   try{await grist.docApi.applyUserActions(actions);}
   catch(e){console.warn('saveCatEdit:',e.message);catMsg(`Enregistrement impossible : ${e.message}`);return;}
   editingCatId=null;
   await fetchAllTables();
-  // Contrôle : l'échelle relue dans Grist doit être celle saisie (ex. colonne formule ou de type non texte)
+  checkSavedScale(catId,scaleText);
+}
+// Valeur d'un champ de la catégorie : écrite dans sa colonne si elle existe (même vide),
+// sinon la colonne (nom par défaut) est créée à la volée, seulement s'il y a une valeur à y mettre
+function catField(updates,actions,col,defaultCol,value){
+  if(col){updates[col]=value;return;}
+  if(!value)return;
+  actions.push(['AddColumn',CFG.cats,defaultCol,{type:'Text'}]);
+  updates[defaultCol]=value;
+}
+// Couleur choisie dans le formulaire (pastille sélectionnée, sinon code HEX saisi) : son nom s'il en a un, sinon le code
+function editedColorName(){
+  const selChip=document.querySelector('.col-chip.sel');
+  const chosenHex=selChip?selChip.style.backgroundColor:(document.getElementById('edit-hex').value.trim()||null);
+  const finalColor=chosenHex?.startsWith('rgb')?rgbToHex(chosenHex):(chosenHex||null);
+  return Object.entries(NAMED).find(([,v])=>v===finalColor)?.[0]||finalColor||'';
+}
+// Contrôle : l'échelle relue dans Grist doit être celle saisie (ex. colonne formule ou de type non texte)
+function checkSavedScale(catId,scaleText){
   const saved=APP.cats.find(c=>c._id===catId);
   if(saved&&serializeScale(saved.scale)!==scaleText)
     catMsg(`Les valeurs n'ont pas été enregistrées dans la colonne « ${APP.colScale||'valeurs'} » de ${CFG.cats} : vérifiez qu'il s'agit d'une colonne de données de type Texte (pas une formule).`);
@@ -943,52 +965,37 @@ function renderDepts(){
   for(const d of list){
     const row=document.createElement('div');
     row.className='dr'+(d.visible?'':' gray');
-    const dots=activeCats.map(cat=>{
-      const on=d.catIds.includes(cat._id);
-      if(isValCat(cat)){
-        // Catégorie à valeurs : liste de choix de la valeur (— = département non affecté)
-        const r=deptScaleEntry(d,cat);
-        const bg=r?(r.entry?.color||UNKNOWN_VAL_COLOR):'#fff';
-        return html`<select class="cval" ${ro&&'disabled'} aria-label="${cat.nom} – ${d.nom}" title="${cat.nom}${roTip}" style="background:${bg};color:${textOn(bg)}" data-change="setDeptValue" data-args="${args(d.code,cat._id)}" data-arg="value">
-          <option value="">—</option>
-          ${r&&!r.entry&&html`<option disabled selected>${fmtVal(r.raw)||'?'} – hors échelle</option>`}
-          ${r&&r.entry&&!r.exact&&html`<option disabled selected>${fmtVal(r.raw)} → ${r.entry.value}</option>`}
-          ${cat.scale.map(s=>html`<option value="${s.value}" ${r?.exact&&r.entry===s&&'selected'}>${s.value}${s.label&&' – '+s.label}</option>`)}
-        </select>`;
-      }
-      if(isEmoCat(cat)){
-        if(ro)return html`<div class="cdot emo ro${on&&' on'}" title="${cat.nom}${roTip}">${cat.emoji}</div>`;
-        return html`<div class="cdot emo${on&&' on'}" title="${cat.nom}" data-click="toggleDeptCat" data-args="${args(d.code,cat._id)}">${cat.emoji}</div>`;
-      }
-      const co=col(cat.couleur)||NAMED.bleu;
-      if(ro)return html`<div class="cdot ro" title="${cat.nom}${roTip}" style="background:${on?co:'#ddd'};border-color:${on?co:'#bbb'}"></div>`;
-      return html`<div class="cdot" title="${cat.nom}" style="background:${on?co:'#ddd'};border-color:${on?co:'#bbb'}" data-click="toggleDeptCat" data-args="${args(d.code,cat._id)}"></div>`;
-    });
+    const dots=activeCats.map(cat=>deptCatCell(d,cat,ro,roTip));
     setHtml(row,html`<input type="checkbox" class="dvis" ${d.visible&&'checked'} title="Visible/grisé" aria-label="Visible : ${d.nom}" data-change="toggleVis" data-args="${args(d.code)}" data-arg="checked"><span class="dc">${d.code}</span><span class="dn">${d.nom}</span><div class="dcs">${dots.length?dots:html`<span style="font-size:10px;color:#bbb">—</span>`}</div>`);
     wrap.appendChild(row);
   }
 }
-
-// ── Actions groupées ──────────────────────────────────────
-async function bulkDeptCat(add){
-  const activeCats=APP.cats.filter(c=>c.active);
-  if(!activeCats.length){alert('Cochez d\'abord au moins une catégorie.');return;}
-  const list=getFilteredList();
-  const actions=[];
-  for(const d of list){
-    for(const cat of activeCats){
-      const exists=Object.entries(APP.dcRows).find(([,v])=>v.dept_id===d._id&&v.cat_id===cat._id);
-      if(add&&!exists){const rec={};rec[CFG.colDept]=d._id;rec[CFG.colCat]=cat._id;actions.push(['AddRecord',CFG.dc,null,rec]);}
-      if(!add&&exists)actions.push(['RemoveRecord',CFG.dc,Number.parseInt(exists[0],10)]);
-    }
+// Case d'un département pour une catégorie affichée : liste de valeurs, emoji ou pastille de couleur
+function deptCatCell(d,cat,ro,roTip){
+  if(isValCat(cat))return deptValSelect(d,cat,ro,roTip);
+  const on=d.catIds.includes(cat._id);
+  if(isEmoCat(cat)){
+    if(ro)return html`<div class="cdot emo ro${on&&' on'}" title="${cat.nom}${roTip}">${cat.emoji}</div>`;
+    return html`<div class="cdot emo${on&&' on'}" title="${cat.nom}" data-click="toggleDeptCat" data-args="${args(d.code,cat._id)}">${cat.emoji}</div>`;
   }
-  if(!actions.length)return;
-  // Un seul envoi : tout ou rien, et un seul « Annuler » dans Grist
-  try{await grist.docApi.applyUserActions(actions);}
-  catch(e){console.warn('bulkDeptCat:',e.message);}
-  await fetchAllTables();
+  const co=col(cat.couleur)||NAMED.bleu;
+  const bg=on?co:'#ddd',border=on?co:'#bbb';
+  if(ro)return html`<div class="cdot ro" title="${cat.nom}${roTip}" style="background:${bg};border-color:${border}"></div>`;
+  return html`<div class="cdot" title="${cat.nom}" style="background:${bg};border-color:${border}" data-click="toggleDeptCat" data-args="${args(d.code,cat._id)}"></div>`;
+}
+// Catégorie à valeurs : liste de choix de la valeur (— = département non affecté)
+function deptValSelect(d,cat,ro,roTip){
+  const r=deptScaleEntry(d,cat);
+  const bg=r?(r.entry?.color||UNKNOWN_VAL_COLOR):'#fff';
+  return html`<select class="cval" ${ro&&'disabled'} aria-label="${cat.nom} – ${d.nom}" title="${cat.nom}${roTip}" style="background:${bg};color:${textOn(bg)}" data-change="setDeptValue" data-args="${args(d.code,cat._id)}" data-arg="value">
+          <option value="">—</option>
+          ${r&&!r.entry&&html`<option disabled selected>${fmtVal(r.raw)||'?'} – hors échelle</option>`}
+          ${r?.entry&&!r.exact&&html`<option disabled selected>${fmtVal(r.raw)} → ${r.entry.value}</option>`}
+          ${cat.scale.map(s=>html`<option value="${s.value}" ${r?.exact&&r.entry===s&&'selected'}>${s.value}${s.label&&' – '+s.label}</option>`)}
+        </select>`;
 }
 
+// ── Actions groupées ──────────────────────────────────────
 async function bulkVis(val){
   const list=getFilteredList();
   const actions=list.map(d=>['UpdateRecord',CFG.depts,d._id,{visible:val}]);
@@ -1022,26 +1029,32 @@ async function setDeptValue(code,catId,value){
   const deptRowId=APP.deptRowId[code];if(!deptRowId)return;
   const cat=APP.cats.find(c=>c._id===catId);if(!cat)return;
   const existing=Object.entries(APP.dcRows).find(([,v])=>v.dept_id===deptRowId&&v.cat_id===catId);
+  const existingId=existing?Number.parseInt(existing[0],10):null;
+  const actions=value===''?removeValueActions(existingId):storeValueActions(deptRowId,cat,value,existingId);
+  if(!actions.length)return;
+  try{await grist.docApi.applyUserActions(actions);}
+  catch(e){console.warn('setDeptValue:',e.message);}
+  await fetchAllTables();
+}
+// Retrait du département de la catégorie : suppression de son affiliation, s'il en a une
+function removeValueActions(existingId){
+  return existingId===null?[]:[['RemoveRecord',CFG.dc,existingId]];
+}
+// Enregistrement de la valeur : mise à jour de l'affiliation existante, sinon création
+function storeValueActions(deptRowId,cat,value,existingId){
   const actions=[];
   let colV=APP.colDcVal;
-  if(value!==''&&!colV){
+  if(!colV){
     // Colonne absente : création dans la table des affiliations (numérique si toutes les valeurs le sont)
     colV='valeur';
     const numeric=cat.scale.every(s=>Number.isFinite(Number(s.value.replace(',','.'))));
     actions.push(['AddColumn',CFG.dc,colV,{type:numeric?'Numeric':'Text'}]);
   }
   const n=Number(String(value).replace(',','.'));
-  const stored=value!==''&&Number.isFinite(n)?n:value;
-  if(existing){
-    if(value==='')actions.push(['RemoveRecord',CFG.dc,Number.parseInt(existing[0],10)]);
-    else actions.push(['UpdateRecord',CFG.dc,Number.parseInt(existing[0],10),{[colV]:stored}]);
-  }else if(value!==''){
-    actions.push(['AddRecord',CFG.dc,null,{[CFG.colDept]:deptRowId,[CFG.colCat]:catId,[colV]:stored}]);
-  }
-  if(!actions.length)return;
-  try{await grist.docApi.applyUserActions(actions);}
-  catch(e){console.warn('setDeptValue:',e.message);}
-  await fetchAllTables();
+  const stored=Number.isFinite(n)?n:value;
+  if(existingId===null)actions.push(['AddRecord',CFG.dc,null,{[CFG.colDept]:deptRowId,[CFG.colCat]:cat._id,[colV]:stored}]);
+  else actions.push(['UpdateRecord',CFG.dc,existingId,{[colV]:stored}]);
+  return actions;
 }
 async function toggleVis(code,val){
   const rowId=APP.deptRowId[code];if(!rowId)return;
@@ -1100,7 +1113,13 @@ function onRegionChange(){renderDepts();runAsync(highlightRegion());highlightDep
 function tog(h){const b=h.nextElementSibling,a=h.querySelector('.arr');b.classList.toggle('closed');a.textContent=b.classList.contains('closed')?'▸':'▾';}
 
 // ── Fetch tables Grist ────────────────────────────────────
-function findCol(t,...cs){for(const c of cs)if(t[c]!==undefined)return c;return null;}
+// Première colonne de la table t parmi les noms candidats cs ; null si aucune
+function findCol(t,...cs){
+  for(const c of cs){
+    if(t[c]!==undefined)return c;
+  }
+  return null;
+}
 // ── Format en colonnes (lecture seule) ────────────────────
 // Une ligne par département, une colonne par catégorie. Chaque catégorie indique sa colonne source
 // dans sa colonne « colonne » (identifiant Grist ou libellé de la colonne).
@@ -1145,118 +1164,67 @@ function loadWideData(w,meta){
   const colsMeta=meta[CFG.wide]||{};
   const colIds=Object.keys(w).filter(k=>k!==`id`&&k!==`manualSort`&&!k.startsWith(`gristHelper_`));
   APP.wideCols=colIds.map(id=>({id,label:colsMeta[id]?.label||id}));
-  // Colonne département : configurée, sinon première référence vers la table des départements, sinon nom usuel
   const refType=`Ref:${CFG.depts}`;
-  const deptCol=(CFG.colWideDept&&colIds.includes(CFG.colWideDept)?CFG.colWideDept:null)
-    ||colIds.find(c=>colsMeta[c]?.type===refType)
-    ||findCol(w,`dept`,`Dept`,`departement`,`Departement`,`code_dept`,`code`,`Code`);
+  const deptCol=wideDeptCol(w,colIds,colsMeta,refType);
   APP.wideDeptCol=deptCol||null;
   // Colonne source de chaque catégorie (identifiant exact, sinon identifiant ou libellé rapproché)
-  const lookup=new Map();
-  for(const c of colIds){
-    if(!lookup.has(normColName(c)))lookup.set(normColName(c),c);
-    const lab=colsMeta[c]?.label;if(lab&&!lookup.has(normColName(lab)))lookup.set(normColName(lab),c);
-  }
+  const lookup=colNameLookup(colIds,colsMeta);
   for(const cat of APP.cats){
     const src=resolveSrcCol(cat.colonne,colIds,lookup);
     cat.srcCol=src&&src!==deptCol?src:null;
   }
-  if(!deptCol)return;
-  const isRef=colsMeta[deptCol]?.type===refType;
+  if(deptCol)fillWideDepts(w,deptCol,colsMeta[deptCol]?.type===refType);
+}
+// Colonne département : configurée, sinon première référence vers la table des départements, sinon nom usuel
+function wideDeptCol(w,colIds,colsMeta,refType){
+  if(CFG.colWideDept&&colIds.includes(CFG.colWideDept))return CFG.colWideDept;
+  return colIds.find(c=>colsMeta[c]?.type===refType)
+    ||findCol(w,`dept`,`Dept`,`departement`,`Departement`,`code_dept`,`code`,`Code`);
+}
+// Nom normalisé → identifiant de colonne ; l'identifiant puis le libellé de chaque colonne, le premier arrivé l'emporte
+function colNameLookup(colIds,colsMeta){
+  const lookup=new Map();
+  const add=(name,c)=>{const k=normColName(name);if(!lookup.has(k))lookup.set(k,c);};
+  for(const c of colIds){
+    add(c,c);
+    const lab=colsMeta[c]?.label;
+    if(lab)add(lab,c);
+  }
+  return lookup;
+}
+// Affectation des départements : une ligne de la table large par département, une colonne par catégorie
+function fillWideDepts(w,deptCol,isRef){
   const byId=new Map(Object.values(APP.depts).map(d=>[d._id,d]));
   const byCode=new Map(Object.values(APP.depts).map(d=>[deptCodeKey(d.code),d]));
+  const srcCats=APP.cats.filter(c=>c.srcCol);
   const ids=w.id||[];
   for(let i=0;i<ids.length;i++){
     const dv=w[deptCol][i];
     const d=isRef?byId.get(dv):byCode.get(deptCodeKey(dv));
-    if(!d)continue;
-    for(const cat of APP.cats){
-      if(!cat.srcCol)continue;
-      const raw=w[cat.srcCol][i];
-      if(!cellFilled(raw,isValCat(cat)))continue;
-      if(!d.catIds.includes(cat._id))d.catIds.push(cat._id);
-      // Liste de choix (['L', ...]) : valeurs jointes
-      const items=listItems(raw);
-      d.catVals[cat._id]=items?items.join(`, `):raw;
-    }
+    if(d)for(const cat of srcCats)setWideCell(d,cat,w[cat.srcCol][i]);
   }
+}
+// Cellule remplie → département affecté à la catégorie, avec sa valeur
+function setWideCell(d,cat,raw){
+  if(!cellFilled(raw,isValCat(cat)))return;
+  if(!d.catIds.includes(cat._id))d.catIds.push(cat._id);
+  // Liste de choix (['L', ...]) : valeurs jointes
+  const items=listItems(raw);
+  d.catVals[cat._id]=items?items.join(`, `):raw;
 }
 
 async function fetchAllTables(){
-  let missing=[];
-  let dTable=null,cTable=null,dcTable=null;
-  try{dTable=await grist.docApi.fetchTable(CFG.depts);}catch(_){}
-  try{cTable=await grist.docApi.fetchTable(CFG.cats);}catch(_){}
-  let wTable=null;
-  if(isColsFormat()){try{if(CFG.wide)wTable=await grist.docApi.fetchTable(CFG.wide);}catch(_){}}
-  else{try{if(CFG.dc)dcTable=await grist.docApi.fetchTable(CFG.dc);}catch(_){}}
+  const dTable=await tryFetchTable(CFG.depts);
+  const cTable=await tryFetchTable(CFG.cats);
+  // Affiliations : table large (format en colonnes) ou table de liaison (format en lignes)
+  const linkName=isColsFormat()?CFG.wide:CFG.dc;
+  const linkTable=linkName?await tryFetchTable(linkName):null;
 
-  // Départements
-  APP.depts={};APP.deptRowId={};
-  if(dTable){
-    const colCode=findCol(dTable,'code_dept','code','Code','num_dep');
-    const colNom=findCol(dTable,'nom_dept','nom','name','Nom','Name');
-    const colVis=findCol(dTable,'visible','Visible','actif');
-    const colVal=findCol(dTable,'valeur','Valeur','value','Value');
-    const colReg=findCol(dTable,'nom_region','region','Region','nom_reg','r_gion');
-    const colRegCode=findCol(dTable,'code_region','code_reg');
-    const ids=dTable.id||[];
-    for(let i=0;i<ids.length;i++){
-      const code=colCode?String(dTable[colCode][i]||'').trim():'';if(!code)continue;
-      const rawVis=colVis?dTable[colVis][i]:true;
-      APP.depts[code]={_id:ids[i],code,nom:colNom?String(dTable[colNom][i]||code):code,visible:(rawVis===true||rawVis===1),valeur:colVal?dTable[colVal][i]??null:null,catIds:[],catVals:{},nom_region:colReg?String(dTable[colReg][i]||''):'',code_region:colRegCode?String(dTable[colRegCode][i]||''):''};
-      APP.deptRowId[code]=ids[i];
-    }
-  }else missing.push(`Départements (${CFG.depts})`);
-
-  // Catégories
-  APP.cats=[];
-  if(cTable){
-    const colNom=findCol(cTable,'nom','name','Nom','Name','label');
-    const colCol=findCol(cTable,'couleur','color','Color','Couleur');
-    const colAct=findCol(cTable,'active','Active','selectionnee','S_lection','s_lection','selection','Selection','selected','actif','Actif','visible','Visible');
-    const colEmo=findCol(cTable,'emoji','Emoji','icone','Icone','ic_ne','Ic_ne','icon','Icon');
-    const colSrc=findCol(cTable,'colonne','Colonne','column','Column','source','Source');
-    const colScale=findCol(cTable,'valeurs','Valeurs','echelle','Echelle','_chelle','niveaux','Niveaux');
-    APP.colEmoji=colEmo;APP.colScale=colScale;APP.colAct=colAct;APP.colSrc=colSrc;APP.colNom=colNom;APP.colCol=colCol;
-    const ids=cTable.id||[];
-    for(let i=0;i<ids.length;i++){
-      const rawAct=colAct?cTable[colAct][i]:false;
-      const emoji=colEmo?String(cTable[colEmo][i]??'').trim():'';
-      const scale=colScale?parseScale(cTable[colScale][i]):[];
-      const colonne=colSrc?String(cTable[colSrc][i]??'').trim():'';
-      APP.cats.push({_id:Number(ids[i])|0,nom:colNom?String(cTable[colNom][i]||`Cat${ids[i]}`):String(ids[i]),couleur:colCol?String(cTable[colCol][i]||'bleu'):'bleu',active:(rawAct===true||rawAct===1),emoji,scale,colonne,srcCol:null});
-    }
-  }else{APP.colEmoji=null;APP.colScale=null;APP.colAct=null;APP.colSrc=null;APP.colNom=null;APP.colCol=null;missing.push(`Catégories (${CFG.cats})`);}
-
-  // Affiliations
-  APP.dcRows={};APP.wideCols=[];APP.wideDeptCol=null;
-  if(isColsFormat()){
-    APP.colDcVal=null;
-    if(wTable){
-      loadWideData(wTable,await loadColumnsMeta());
-      if(!APP.wideDeptCol)missing.push(`colonne département introuvable dans ${CFG.wide}`);
-    }else missing.push(`Données en colonnes (${CFG.wide||'table non configurée'})`);
-  }else if(dcTable){
-    const colD=findCol(dcTable,CFG.colDept,'dept','Dept','departement','Departement');
-    const colC=findCol(dcTable,CFG.colCat,'categorie','Categorie','cat','Categories');
-    const colV=findCol(dcTable,...(CFG.colVal?[CFG.colVal]:[]),'valeur','Valeur','value','Value','niveau','Niveau','note','Note');
-    APP.colDcVal=colV;
-    const ids=dcTable.id||[];
-    for(let i=0;i<ids.length;i++){
-      const rowId=ids[i],deptId=colD?dcTable[colD][i]:null,catId=colC?dcTable[colC][i]:null;
-      if(!deptId||!catId)continue;
-      const valeur=colV?dcTable[colV][i]??null:null;
-      APP.dcRows[rowId]={dept_id:deptId,cat_id:catId,valeur};
-      const entry=Object.values(APP.depts).find(d=>d._id===deptId);
-      if(entry&&!entry.catIds.includes(catId)){entry.catIds.push(catId);entry.catVals[catId]=valeur;}
-    }
-  }else APP.colDcVal=null;
-
-  // Bannière
-  const banner=document.getElementById('cfg-banner');
-  if(missing.length){document.getElementById('cfg-banner-msg').textContent='Configuration à vérifier : '+missing.join(', ');banner.classList.add('show');}
-  else banner.classList.remove('show');
+  const missing=[];
+  if(!loadDepts(dTable))missing.push(`Départements (${CFG.depts})`);
+  if(!loadCats(cTable))missing.push(`Catégories (${CFG.cats})`);
+  missing.push(...await loadLinks(linkTable));
+  showConfigBanner(missing);
 
   updateModeButtons();
   buildRegionFilter();
@@ -1267,6 +1235,115 @@ async function fetchAllTables(){
   if(GEO&&splitKey()!==renderedSplitKey)renderMap(GEO);
   highlightDept();
   refresh();
+}
+// Lecture d'une table Grist ; null si elle est introuvable ou illisible
+async function tryFetchTable(name){
+  try{return await grist.docApi.fetchTable(name);}
+  catch(_){return null;}   // signalé à l'utilisateur par la bannière « Configuration à vérifier »
+}
+// Valeur de la colonne col à la ligne i ; dflt si la colonne n'existe pas
+function cellOr(table,col,i,dflt){return col?table[col][i]:dflt;}
+// Départements ; false si la table est absente
+function loadDepts(t){
+  APP.depts={};APP.deptRowId={};
+  if(!t)return false;
+  const cols={
+    code:findCol(t,'code_dept','code','Code','num_dep'),
+    nom:findCol(t,'nom_dept','nom','name','Nom','Name'),
+    vis:findCol(t,'visible','Visible','actif'),
+    val:findCol(t,'valeur','Valeur','value','Value'),
+    reg:findCol(t,'nom_region','region','Region','nom_reg','r_gion'),
+    regCode:findCol(t,'code_region','code_reg'),
+  };
+  const ids=t.id||[];
+  for(let i=0;i<ids.length;i++){
+    const d=deptRecord(t,cols,i);
+    if(!d)continue;
+    APP.depts[d.code]=d;
+    APP.deptRowId[d.code]=d._id;
+  }
+  return true;
+}
+// Ligne i de la table des départements ; null sans code
+function deptRecord(t,cols,i){
+  const code=String(cellOr(t,cols.code,i,'')||'').trim();
+  if(!code)return null;
+  const rawVis=cellOr(t,cols.vis,i,true);
+  return{
+    _id:t.id[i],code,
+    nom:String(cellOr(t,cols.nom,i,code)||code),
+    visible:rawVis===true||rawVis===1,
+    valeur:cellOr(t,cols.val,i,null)??null,
+    catIds:[],catVals:{},
+    nom_region:String(cellOr(t,cols.reg,i,'')||''),
+    code_region:String(cellOr(t,cols.regCode,i,'')||''),
+  };
+}
+// Catégories ; false si la table est absente
+function loadCats(t){
+  APP.cats=[];
+  const cols=t?{
+    nom:findCol(t,'nom','name','Nom','Name','label'),
+    col:findCol(t,'couleur','color','Color','Couleur'),
+    act:findCol(t,'active','Active','selectionnee','S_lection','s_lection','selection','Selection','selected','actif','Actif','visible','Visible'),
+    emo:findCol(t,'emoji','Emoji','icone','Icone','ic_ne','Ic_ne','icon','Icon'),
+    src:findCol(t,'colonne','Colonne','column','Column','source','Source'),
+    scale:findCol(t,'valeurs','Valeurs','echelle','Echelle','_chelle','niveaux','Niveaux'),
+  }:{nom:null,col:null,act:null,emo:null,src:null,scale:null};
+  Object.assign(APP,{colEmoji:cols.emo,colScale:cols.scale,colAct:cols.act,colSrc:cols.src,colNom:cols.nom,colCol:cols.col});
+  if(!t)return false;
+  const ids=t.id||[];
+  for(let i=0;i<ids.length;i++)APP.cats.push(catRecord(t,cols,i));
+  return true;
+}
+// Ligne i de la table des catégories
+function catRecord(t,cols,i){
+  const id=t.id[i];
+  const rawAct=cellOr(t,cols.act,i,false);
+  return{
+    _id:Math.trunc(Number(id))||0,
+    nom:cols.nom?String(t[cols.nom][i]||`Cat${id}`):String(id),
+    couleur:String(cellOr(t,cols.col,i,'bleu')||'bleu'),
+    active:rawAct===true||rawAct===1,
+    emoji:String(cellOr(t,cols.emo,i,'')??'').trim(),
+    scale:cols.scale?parseScale(t[cols.scale][i]):[],
+    colonne:String(cellOr(t,cols.src,i,'')??'').trim(),
+    srcCol:null,
+  };
+}
+// Affiliations département ↔ catégorie ; renvoie les éléments de configuration manquants
+async function loadLinks(linkTable){
+  APP.dcRows={};APP.wideCols=[];APP.wideDeptCol=null;APP.colDcVal=null;
+  if(!isColsFormat()){
+    if(linkTable)loadDcLinks(linkTable);
+    return [];
+  }
+  if(!linkTable)return [`Données en colonnes (${CFG.wide||'table non configurée'})`];
+  loadWideData(linkTable,await loadColumnsMeta());
+  return APP.wideDeptCol?[]:[`colonne département introuvable dans ${CFG.wide}`];
+}
+// Format en lignes : une ligne de la table de liaison par affiliation (valeur facultative)
+function loadDcLinks(t){
+  const colD=findCol(t,CFG.colDept,'dept','Dept','departement','Departement');
+  const colC=findCol(t,CFG.colCat,'categorie','Categorie','cat','Categories');
+  const colV=findCol(t,...(CFG.colVal?[CFG.colVal]:[]),'valeur','Valeur','value','Value','niveau','Niveau','note','Note');
+  APP.colDcVal=colV;
+  const ids=t.id||[];
+  for(let i=0;i<ids.length;i++){
+    const deptId=cellOr(t,colD,i,null),catId=cellOr(t,colC,i,null);
+    if(deptId&&catId)addDcLink(ids[i],deptId,catId,cellOr(t,colV,i,null)??null);
+  }
+}
+function addDcLink(rowId,deptId,catId,valeur){
+  APP.dcRows[rowId]={dept_id:deptId,cat_id:catId,valeur};
+  const entry=Object.values(APP.depts).find(d=>d._id===deptId);
+  if(entry&&!entry.catIds.includes(catId)){entry.catIds.push(catId);entry.catVals[catId]=valeur;}
+}
+// Bannière « Configuration à vérifier » : affichée tant qu'il manque une table ou une colonne
+function showConfigBanner(missing){
+  const banner=document.getElementById('cfg-banner');
+  if(missing.length)document.getElementById('cfg-banner-msg').textContent='Configuration à vérifier : '+missing.join(', ');
+  banner.classList.toggle('show',missing.length>0);
 }
 
 // ── Boot ──────────────────────────────────────────────────
