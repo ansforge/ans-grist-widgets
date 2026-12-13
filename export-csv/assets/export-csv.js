@@ -78,7 +78,7 @@ const MODEL_COLS=[`nom`,`tables`,`jointures`,`colonnes`,`options`];
 // Le filtrage « chacun ne voit que ses modèles et les modèles communs » relève des règles d'accès (voir README).
 const EMAIL_COL=`email`;
 const EMAIL_COL_INFO={type:`Text`,isFormula:false,formula:`user.Email`,recalcWhen:0};
-let MODELS=[];             // [{id, nom, tables, jointures, colonnes, options, email}] (textes bruts de la table)
+let MODELS=[];             // [{id, nom, tables, jointures, colonnes, options, email}] (textes bruts de la table, nom sans espaces autour)
 let currentModelId=null;   // modèle chargé (null = configuration libre)
 let modelCols=[];          // colonnes présentes dans la table des modèles
 const openCols=new Set();  // tables dont la liste de colonnes est dépliée
@@ -176,13 +176,21 @@ const selectedCols=t=>ST.cols[t]?colsOf(t).filter(c=>ST.cols[t].includes(c.id)):
 // Sélecteur de colonnes d'une table (repliable)
 function colPicker(t){
   const all=colsOf(t),sel=selectedCols(t),open=openCols.has(t);
-  return html`<div class="cpick">
-    <button class="clink" data-click="toggleColList" data-args="${args(t)}">${open?'▾':'▸'} Colonnes : ${sel.length}/${all.length}</button>
+  return html`<div class="cpick" data-table="${t}">
+    <button class="clink" data-click="toggleColList" data-args="${args(t)}">${open?'▾':'▸'} Colonnes : <span class="ccount">${sel.length}/${all.length}</span></button>
     ${open&&html`<span class="cact"><button class="clink" data-click="setAllCols" data-args="${args(t,true)}">toutes</button> · <button class="clink" data-click="setAllCols" data-args="${args(t,false)}">aucune</button></span>
     <div class="clist">${all.map(c=>html`<label class="citem"><input type="checkbox" ${sel.includes(c)&&'checked'} data-change="toggleCol" data-args="${args(t,c.id)}" data-arg="checked">${c.label}${c.label!==c.id&&html` <span class="muted">(${c.id})</span>`}</label>`)}</div>`}
   </div>`;
 }
+// Pickers de colonnes de la page, par table
+const pickersOf=t=>[...document.querySelectorAll(`.cpick`)].filter(p=>p.dataset.table===t);
 function render(){
+  // Position de défilement de chaque liste de colonnes, rétablie après reconstruction
+  const scrolls=new Map([...document.querySelectorAll(`.cpick`)].map(p=>[p.dataset.table,p.querySelector(`.clist`)?.scrollTop||0]));
+  renderLists();
+  for(const [t,top] of scrolls)for(const p of pickersOf(t)){const l=p.querySelector(`.clist`);if(l)l.scrollTop=top;}
+}
+function renderLists(){
   renderModels();
   setHtml($(`base`),optionsHtml(META.tables.map(t=>({value:t,label:t})),ST.base,`— choisir une table —`));
   if(ST.base)setHtml($(`base-cols`),colPicker(ST.base));else $(`base-cols`).replaceChildren();
@@ -241,7 +249,12 @@ function toggleCol(t,id,on){
   if(on)cur.add(id);else cur.delete(id);
   ST.cols[t]=cur.size===colsOf(t).length?null:colsOf(t).map(c=>c.id).filter(c=>cur.has(c));
   if(!ST.cols[t])delete ST.cols[t];
-  render();
+  // La case est déjà cochée par le clic : pas de reconstruction (la liste resterait sinon en haut),
+  // seuls le compteur et l'aperçu sont mis à jour
+  const pickers=pickersOf(t);
+  if(pickers.length>1){render();return;}   // même table jointe deux fois : les deux listes à resynchroniser
+  for(const p of pickers)p.querySelector(`.ccount`).textContent=`${selectedCols(t).length}/${colsOf(t).length}`;
+  schedulePreview();
 }
 function setAllCols(t,on){
   if(on){delete ST.cols[t];}else{ST.cols[t]=[];}   // pas d'entrée = toutes les colonnes
@@ -345,9 +358,11 @@ async function loadModels(){
   if(!META.hasModelTable)return;
   const t=await grist.docApi.fetchTable(MODEL_TABLE);
   modelCols=Object.keys(t);
+  // Nom sans espaces autour (saisie manuelle dans la table) : affichage, tri et comparaison sur le même texte
   MODELS=(t.id||[]).map((id,i)=>({id,...Object.fromEntries([...MODEL_COLS,EMAIL_COL].map(c=>[c,t[c]?.[i]??``]))}))
-    .filter(m=>String(m.nom).trim())
-    .sort((a,b)=>String(a.nom).localeCompare(String(b.nom),`fr`));
+    .map(m=>({...m,nom:String(m.nom).trim()}))
+    .filter(m=>m.nom)
+    .sort((a,b)=>a.nom.localeCompare(b.nom,`fr`));
   if(currentModelId!==null&&!MODELS.some(m=>m.id===currentModelId))currentModelId=null;
 }
 // Modèle commun : ligne sans e-mail, saisie à la main dans la table pour être proposée à tous.
@@ -394,16 +409,11 @@ function applyModel(v){
 // Enregistre la configuration sous le nom saisi : met à jour le modèle de même nom, sinon en crée un
 async function saveModel(){
   const nom=$(`model-name`).value.trim();
-  if(!nom){catMsg(`Saisissez un nom de modèle.`,`err`);return;}
-  const err=configError();if(err){catMsg(err,`err`);return;}
-  const same=MODELS.find(m=>String(m.nom).trim().toLowerCase()===nom.toLowerCase());
-  if(same&&isCommon(same)){catMsg(`« ${same.nom} » est un modèle commun : il se modifie dans la table ${MODEL_TABLE}. Choisissez un autre nom pour enregistrer un modèle personnel.`,`err`);return;}
+  const same=MODELS.find(m=>m.nom.toLowerCase()===nom.toLowerCase());
+  const err=modelSaveError(nom,same);
+  if(err){catMsg(err,`err`);return;}
   const fields={nom,...serializeModel()};
-  const actions=[];
-  if(!META.hasModelTable)actions.push([`AddTable`,MODEL_TABLE,MODEL_COLS.map(id=>({id,type:`Text`}))]);
-  else for(const c of MODEL_COLS)if(!modelCols.includes(c))actions.push([`AddColumn`,MODEL_TABLE,c,{type:`Text`}]);
-  // e-mail du propriétaire : jamais écrit par le widget, Grist le renseigne à la création de la ligne
-  if(!META.emailCol)actions.push([`AddColumn`,MODEL_TABLE,EMAIL_COL,EMAIL_COL_INFO]);
+  const actions=modelTableActions();
   if(same)actions.push([`UpdateRecord`,MODEL_TABLE,same.id,fields]);
   else actions.push([`AddRecord`,MODEL_TABLE,null,fields]);
   let res;
@@ -415,6 +425,23 @@ async function saveModel(){
   await loadModels();
   renderModels();
   catMsg(same?`Modèle « ${nom} » mis à jour.`:`Modèle « ${nom} » créé dans la table ${MODEL_TABLE}.`,`ok`);
+}
+// Raison de refuser l'enregistrement ('' = enregistrable) : nom manquant, configuration incomplète, modèle commun
+function modelSaveError(nom,same){
+  if(!nom)return `Saisissez un nom de modèle.`;
+  const err=configError();
+  if(err)return err;
+  if(same&&isCommon(same))return `« ${same.nom} » est un modèle commun : il se modifie dans la table ${MODEL_TABLE}. Choisissez un autre nom pour enregistrer un modèle personnel.`;
+  return ``;
+}
+// Création de la table des modèles, ou des colonnes qui lui manquent
+function modelTableActions(){
+  const actions=META.hasModelTable
+    ?MODEL_COLS.filter(c=>!modelCols.includes(c)).map(c=>[`AddColumn`,MODEL_TABLE,c,{type:`Text`}])
+    :[[`AddTable`,MODEL_TABLE,MODEL_COLS.map(id=>({id,type:`Text`}))]];
+  // e-mail du propriétaire : jamais écrit par le widget, Grist le renseigne à la création de la ligne
+  if(!META.emailCol)actions.push([`AddColumn`,MODEL_TABLE,EMAIL_COL,EMAIL_COL_INFO]);
+  return actions;
 }
 // Suppression en deux clics (les fenêtres de confirmation peuvent être bloquées dans Grist)
 let deleteArmed=null;
@@ -442,7 +469,8 @@ function catMsg(text,kind){const m=$(`model-msg`);m.textContent=text;m.className
 function fmtDate(sec){const d=new Date(sec*1000);return Number.isNaN(d.getTime())?``:d.toISOString().slice(0,10);}
 function fmtDateTime(sec,tz){
   const d=new Date(sec*1000);if(Number.isNaN(d.getTime()))return ``;
-  try{return d.toLocaleString(`sv-SE`,{timeZone:tz||`UTC`});}catch(_){return d.toISOString().replace(`T`,` `).slice(0,19);}
+  try{return d.toLocaleString(`sv-SE`,{timeZone:tz||`UTC`});}
+  catch(_){return d.toISOString().replace(`T`,` `).slice(0,19);}   // fuseau de la colonne inconnu du navigateur : heure UTC
 }
 // Texte d'une cellule. Les valeurs encodées par Grist sont des tableaux : ['L', …] liste, ['E', …] erreur…
 function cellText(v,type,excel){
