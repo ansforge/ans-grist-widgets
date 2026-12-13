@@ -1,4 +1,20 @@
-# Schéma Grist – Carte de France
+# Carte de France
+
+Widget Grist qui colore les départements français selon des catégories saisies dans le document.
+
+Ce widget est inspiré (optimisé et sécurisé) de [carte-france](https://github.com/Bigorneau15652/map/tree/master/carte-france) proposé par [Bigorneau15652](https://github.com/Bigorneau15652).
+Il a en particulier été enrichi des besoins relatifs aux produits du domaine Urgences.
+
+URL : `https://ansforge.github.io/ans-grist-widgets/carte-france/` — accès requis : **Accès complet au document** (lecture de toutes les tables).
+
+* Option pour afficher les numéros de départements sur la carte
+* Gestion des entités 64A/64B et 76A/76B
+* Gestion des catégories représentées par des emojis
+* Ajout d'un compteur pour chaque catégorie de la légende
+* Ajout d'un contour renforcé à la sélection d'une région/d'un département
+* Gestion des catégories avec échelles de valeurs
+
+---
 
 ## Table 1 : `Departements`
 
@@ -10,7 +26,7 @@
 | `nom_region` | Text | Nom de la région (ex: `Auvergne-Rhône-Alpes`) |
 | `visible` | Bool | `true` = couleur normale · `false` = département grisé |
 
-> Importer les 101 lignes depuis le CSV fourni (`departements.csv`).
+> Importer les 101 lignes depuis le CSV fourni ([`carte-france/departements.csv`](../carte-france/departements.csv)).
 
 ---
 
@@ -20,7 +36,6 @@
 |---------|-----------|-------------|
 | `nom` | Text | Nom de la catégorie (ex: `Élevage bovin`) |
 | `couleur` | Text | Couleur : nom FR (`rouge`, `bleu`…) ou HEX (`#e74c3c`) |
-| `couleur_cumul` | Text | Couleur si ce dept est dans plusieurs catégories sélectionnées (optionnel, sinon couleur cumul globale du widget) |
 | `selectionnee` | Bool | `true` = catégorie active sur la carte |
 | `emoji` | Text | Optionnel. Si renseigné (ex : `🐄`), la catégorie ne colore pas le fond de carte : son emoji est affiché sous le numéro du département (si l'échelle le permet). Plusieurs catégories emoji sont séparées par un espace. |
 | `colonne` | Text | Uniquement pour le **format en colonnes** (voir Table 3 bis) : nom de la colonne de la table dédiée qui porte cette catégorie (identifiant Grist ou libellé, accents/espaces/casse ignorés). Modifiable via ✏️ → Colonne source ; créée automatiquement au premier choix si elle n'existe pas. |
@@ -32,11 +47,11 @@
 
 **Exemple :**
 ```
-Élevage bovin     | rouge    |        | false
-Élevage caprin    | vert     |        | false
-Grande culture    | jaune    |        | false
-Viticulture       | violet   |        | false
-Population dense  | bleu     |        | false
+Élevage bovin     | rouge    | false
+Élevage caprin    | vert     | false
+Grande culture    | jaune    | false
+Viticulture       | violet   | false
+Population dense  | bleu     | false
 ```
 
 ---
@@ -81,8 +96,8 @@ Dans ce format, le widget est en **lecture seule** pour les affiliations (pastil
 
 ## Configuration du widget dans Grist
 
-1. Dans la vue, ajouter un **Custom Widget**
-2. URL : `https://<votre-compte>.github.io/map/carte-france/`
+1. Dans la vue, ajouter un **Custom Widget** (voir [Ajouter un widget personnalisé dans une vue Grist](../README.md#ajouter-un-widget-personnalisé-dans-une-vue-grist))
+2. URL : `https://ansforge.github.io/ans-grist-widgets/carte-france/`
 3. Lier le widget à la table **`Categories`**
 4. Accès requis : **Accès complet au document** (le widget lit plusieurs tables et enregistre les modifications faites depuis son interface : catégories, couleurs, valeurs, affiliations)
 
@@ -106,7 +121,3 @@ Dans ce format, le widget est en **lecture seule** pour les affiliations (pastil
 → Renseigner la colonne `valeurs` de la catégorie (ou ✏️ → Valeurs dans le widget, bouton « Échelle 1–5 »)  
 → Cocher la catégorie : les autres catégories sont décochées, elle s'affiche seule  
 → Choisir la valeur de chaque département dans la liste déroulante du panneau Départements (`—` retire le département)
-
-### Sauvegarder le zoom
-→ Cliquer « 💾 Sauver vue » dans la barre d'outils  
-→ Le zoom et le centrage sont mémorisés pour toutes les sessions Grist futures

@@ -75,7 +75,7 @@ const MODEL_COLS=[`nom`,`tables`,`jointures`,`colonnes`,`options`];
 // Propriétaire du modèle : l'API des widgets ne donne pas l'e-mail de l'utilisateur, c'est Grist qui le
 // renseigne à la création de la ligne (formule d'initialisation user.Email, « appliquer aux nouvelles lignes »).
 // Ligne sans e-mail = modèle commun (saisi à la main, proposé à tous).
-// Le filtrage « chacun ne voit que ses modèles et les modèles communs » relève des règles d'accès (voir README).
+// Le filtrage « chacun ne voit que ses modèles et les modèles communs » relève des règles d'accès (voir docs/export-csv.md).
 const EMAIL_COL=`email`;
 const EMAIL_COL_INFO={type:`Text`,isFormula:false,formula:`user.Email`,recalcWhen:0};
 let MODELS=[];             // [{id, nom, tables, jointures, colonnes, options, email}] (textes bruts de la table, nom sans espaces autour)
