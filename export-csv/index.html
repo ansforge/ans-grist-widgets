@@ -27,6 +27,13 @@
     #body{padding:10px;display:flex;flex-direction:column;gap:10px;max-width:900px;width:100%}
     .card{background:#fff;border:1px solid #dde3ea;border-radius:6px;padding:10px;display:flex;flex-direction:column;gap:7px}
     .card h2{font-size:12px;font-weight:600;color:#1a3a5c}
+    /* Blocs repliables : flèche ▸/▾ devant le titre, résumé de la configuration visible quand le bloc est replié */
+    details.card>summary{display:flex;align-items:baseline;gap:8px;cursor:pointer;list-style:none}
+    details.card>summary::-webkit-details-marker{display:none}
+    details.card>summary::before{content:'▸';color:#1a3a5c;font-size:11px;width:10px}
+    details.card[open]>summary::before{content:'▾'}
+    details.card[open]>summary .sinfo{display:none}
+    .sinfo{font-size:11px;color:#666;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     label{font-size:11px;color:#555}
     select{font-size:12px;padding:3px 4px;border:1px solid #c5cdd6;border-radius:4px;background:#fff;min-width:0}
     #base{max-width:320px}
@@ -87,7 +94,7 @@
         <li>Les références sont exportées avec leur valeur affichée, les dates au format <code>AAAA-MM-JJ</code>.</li>
         <li><b>Neutraliser les formules</b> : un texte commençant par <code>= + - @</code> est précédé d'une apostrophe pour qu'un tableur ne l'exécute pas à l'ouverture.</li>
         <li><b>Colonnes</b> : dépliez « Colonnes » sous chaque table pour choisir celles à exporter (toutes par défaut).</li>
-        <li><b>Modèles</b> : « Enregistrer » mémorise les tables, jointures, colonnes et options sous le nom saisi, dans la table <code>Modeles_export</code> (créée au premier enregistrement ; un modèle de même nom est mis à jour). Choisir un modèle dans la liste le recharge. La table peut aussi être modifiée directement dans Grist :
+        <li><b>Modèles</b> : « Enregistrer » mémorise les tables, jointures, colonnes et options sous le nom saisi, dans la table <code>Modeles_export</code> (créée au premier enregistrement ; un modèle de même nom est mis à jour). Choisir un modèle dans la liste le recharge et replie les blocs 1 et 2 (cliquer sur leur titre pour les rouvrir) : l'aperçu et le bouton de téléchargement sont directement accessibles. La table peut aussi être modifiée directement dans Grist :
           <code>tables</code> = <code>Table1, Table2</code> (la première est la principale) ;
           <code>jointures</code> = <code>Table2: Table1.colonne = colonne</code> ;
           <code>colonnes</code> = <code>Table1: col1, col2; Table2: *</code> (<code>*</code> = toutes) ;
@@ -110,17 +117,18 @@
       <div id="model-warn" class="msg err" style="display:none"></div>
     </section>
 
-    <section class="card">
-      <h2>1. Tables à exporter</h2>
+    <!-- Blocs repliables : repliés au choix d'un modèle, pour aller directement à l'aperçu et au téléchargement -->
+    <details class="card" id="sec-tables" open>
+      <summary><h2>1. Tables à exporter</h2><span class="sinfo" id="sec-tables-info"></span></summary>
       <label for="base">Table principale</label>
       <select id="base" data-change="setBase" data-arg="value"><option value="">Chargement…</option></select>
       <div id="base-cols"></div>
       <div id="joins"></div>
       <button class="btn" id="add-join" data-click="addJoin" disabled>+ Joindre une table</button>
-    </section>
+    </details>
 
-    <section class="card">
-      <h2>2. Options</h2>
+    <details class="card" id="sec-opts" open>
+      <summary><h2>2. Options</h2><span class="sinfo" id="sec-opts-info"></span></summary>
       <div class="opts">
         <div id="join-opts">
           <label for="jtype">Jointure</label>
@@ -141,7 +149,7 @@
           <label for="safe">Neutraliser les formules</label>
         </div>
       </div>
-    </section>
+    </details>
 
     <section class="card">
       <h2>3. Aperçu</h2>
