@@ -397,7 +397,7 @@ function emailWarning(){
 }
 function applyModel(v){
   catMsg(``);
-  if(!v){currentModelId=null;$(`model-name`).value=``;render();return;}
+  if(!v){currentModelId=null;$(`model-name`).value=``;render();openSections(true,true);return;}
   const m=MODELS.find(x=>String(x.id)===v);if(!m)return;
   const{cfg,ignored}=parseModel(m);
   Object.assign(ST,cfg);
@@ -405,6 +405,9 @@ function applyModel(v){
   $(`model-name`).value=String(m.nom);
   openCols.clear();
   render();
+  // Modèle chargé : blocs repliés, l'aperçu et le téléchargement sont directement accessibles.
+  // Modèle incomplet (table introuvable, éléments ignorés) : le bloc des tables reste ouvert pour corriger.
+  openSections(!cfg.base||ignored.length>0,false);
   if(!cfg.base)catMsg(`Le modèle « ${m.nom} » ne désigne aucune table existante.`,`err`);
   else if(ignored.length)catMsg(`Modèle chargé ; éléments introuvables ignorés : ${ignored.join(', ')}.`,`err`);
 }
@@ -572,7 +575,20 @@ function fileName(tables){
 }
 
 // ── Aperçu ────────────────────────────────────────────────
-function schedulePreview(){clearTimeout(previewTimer);previewTimer=setTimeout(()=>runAsync(updatePreview()),250);}
+function schedulePreview(){updateSectionInfo();clearTimeout(previewTimer);previewTimer=setTimeout(()=>runAsync(updatePreview()),250);}
+
+// ── Blocs repliables « 1. Tables » et « 2. Options » ─────
+function openSections(tables,opts){$(`sec-tables`).open=tables;$(`sec-opts`).open=opts;}
+// Résumé affiché dans le titre d'un bloc replié
+function updateSectionInfo(){
+  const tables=chosenTables();
+  const nCols=tables.reduce((n,t)=>n+selectedCols(t).length,0);
+  $(`sec-tables-info`).textContent=tables.length?`${tables.join(` + `)} · ${nCols} colonne(s)`:`aucune table choisie`;
+  const opts=[ST.format===`excel`?`Excel (France)`:`Standard`];
+  if(ST.joins.length)opts.push(ST.joinType===`inner`?`jointure interne`:`jointure gauche`);
+  if(ST.safe)opts.push(`formules neutralisées`);
+  $(`sec-opts-info`).textContent=opts.join(` · `);
+}
 async function updatePreview(){
   const seq=++previewSeq;
   const err=configError();
@@ -656,6 +672,8 @@ async function boot(){
   metaReady=true;
   loadOptions(opts);
   render();
+  // Widget rouvert sur un modèle : même présentation que lors de son choix dans la liste
+  if(currentModelId!==null)openSections(false,false);
 }
 // Liste blanche des actions déclenchables depuis la page (data-click, data-change…)
 const ACTIONS={
