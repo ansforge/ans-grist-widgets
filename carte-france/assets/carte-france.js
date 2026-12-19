@@ -363,46 +363,84 @@ let mainLabelItems=[];        // [{code,marker,bounds,html}] pour masquer les tr
 const miniLabels={};          // groupes d'étiquettes des encarts DOM-TOM
 const miniLabelItems={};      // code → [{code,marker,html}]
 const LABEL_MIN_PX=22;        // taille minimale (pixels) d'un département pour afficher son étiquette
+let renderedLabelKey=``;      // regroupements pris en compte dans les étiquettes actuelles
+// Signature des regroupements : les étiquettes sont reconstruites quand elle change
+function labelKey(){return Object.values(APP.depts).filter(d=>d.members.length>1).map(d=>d.code).join(`|`);}
 
+// Aire (signée, ×2) et moments du contour extérieur d'un polygone
+function ringMoments(p){
+  const ring=p?.[0]||[];let a=0,cx=0,cy=0;
+  for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+    const[x0,y0]=ring[j],[x1,y1]=ring[i];const f=x0*y1-x1*y0;
+    a+=f;cx+=(x0+x1)*f;cy+=(y0+y1)*f;
+  }
+  return{a,cx,cy};
+}
 // Point d'ancrage : centre de gravité du plus grand morceau du département
 function labelPoint(geom){
-  const polys=geoParts(geom);
   let best=null,bestA=0;
-  for(const p of polys){
-    const ring=p?.[0]||[];let a=0,cx=0,cy=0;
-    for(let i=0,j=ring.length-1;i<ring.length;j=i++){
-      const[x0,y0]=ring[j],[x1,y1]=ring[i];const f=x0*y1-x1*y0;
-      a+=f;cx+=(x0+x1)*f;cy+=(y0+y1)*f;
-    }
+  for(const p of geoParts(geom)){
+    const{a,cx,cy}=ringMoments(p);
     if(a!==0&&Math.abs(a)>bestA){bestA=Math.abs(a);best=L.latLng(cy/(3*a),cx/(3*a));}
   }
   return best;
 }
-// Contenu de l'étiquette : numéro (si activé) puis, sur une ligne en dessous, les emojis
-function labelHtml(code){
+// Point d'ancrage d'un regroupement : centre de gravité de l'ensemble de ses départements (pondéré par la surface)
+function groupLabelPoint(geoms){
+  let A=0,X=0,Y=0;
+  for(const p of geoms.flatMap(geoParts)){
+    const{a,cx,cy}=ringMoments(p);
+    // Orientation des contours variable selon la source : chaque morceau compte positivement
+    const s=Math.sign(a);A+=a*s;X+=cx*s;Y+=cy*s;
+  }
+  return A?L.latLng(Y/(3*A),X/(3*A)):null;
+}
+// Contenu de l'étiquette : numéro (si activé) puis, sur une ligne en dessous, les emojis.
+// code : département de la carte (emojis de sa ligne) ; text : numéro affiché (celui du regroupement le cas échéant)
+function labelHtml(code,text){
   const emos=deptEmojis(code);
   if(!APP.showCodes&&!emos.length)return ``;
   // Emojis séparés par un espace : la jointure se fait sur le texte brut, échappé ensuite par html`…`
-  return String(html`<span>${APP.showCodes&&html`<span>${code}</span>`}${emos.length>0&&html`<span class="demo">${emos.join(' ')}</span>`}</span>`);
+  return String(html`<span>${APP.showCodes&&html`<span>${text}</span>`}${emos.length>0&&html`<span class="demo">${emos.join(' ')}</span>`}</span>`);
+}
+// Numéro affiché pour un département : celui de son regroupement s'il en fait partie
+function labelText(code){
+  const d=deptAt(code);
+  return d?.members.length>1?d.code:code;
 }
 function makeLabelItem(latlng,code,mini){
   const marker=L.marker(latlng,{icon:L.divIcon({className:mini?`dlabel mini`:`dlabel`,html:``,iconSize:null}),interactive:false,keyboard:false});
-  return{code,marker,html:``,mini};
+  return{code,text:labelText(code),marker,html:``,mini};
 }
 // Met à jour le contenu d'une étiquette ; renvoie true si elle a quelque chose à afficher
 function syncLabel(it){
-  const markup=labelHtml(it.code);
+  const markup=labelHtml(it.code,it.text);
   if(markup!==it.html){it.html=markup;it.marker.setIcon(L.divIcon({className:it.mini?`dlabel mini`:`dlabel`,html:markup,iconSize:null}));}
   return markup!==``;
 }
 function buildLabels(){
   if(mainLabels){mainMap.removeLayer(mainLabels);}
   mainLabels=L.layerGroup().addTo(mainMap);mainLabelItems=[];
+  renderedLabelKey=labelKey();
+  // Départements d'un même regroupement : une seule étiquette, au centre de l'ensemble
+  const groups=new Map();
   if(geoLayer)geoLayer.eachLayer(l=>{
     const code=String(l.feature?.properties?.code||``);if(!code)return;
+    const d=deptAt(code);
+    if(d?.members.length>1){
+      const g=groups.get(d)||{code,layers:[]};
+      g.layers.push(l);groups.set(d,g);
+      return;
+    }
     const pt=labelPoint(l.feature.geometry)||l.getBounds().getCenter();
     mainLabelItems.push({...makeLabelItem(pt,code,false),bounds:l.getBounds()});
   });
+  for(const{code,layers}of groups.values()){
+    const bounds=L.latLngBounds([]);
+    for(const l of layers)bounds.extend(l.getBounds());
+    const pt=groupLabelPoint(layers.map(l=>l.feature.geometry))||bounds.getCenter();
+    mainLabelItems.push({...makeLabelItem(pt,code,false),bounds});
+  }
   for(const[code,m]of Object.entries(mMaps)){
     if(miniLabels[code]){m.removeLayer(miniLabels[code]);delete miniLabels[code];}
     miniLabelItems[code]=[];
@@ -1247,6 +1285,8 @@ async function fetchAllTables(){
   renderDepts();
   // Redessine les contours si la table passe de 64 à 64A/64B (ou inversement), idem pour 76
   if(GEO&&splitKey()!==renderedSplitKey)renderMap(GEO);
+  // Regroupements ajoutés, modifiés ou retirés : une étiquette par groupe, à replacer
+  else if(geoLayer&&labelKey()!==renderedLabelKey)buildLabels();
   highlightDept();
   refresh();
 }
