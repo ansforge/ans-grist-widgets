@@ -1158,7 +1158,7 @@ function groupMembers(code){
   return [...new Set(String(code??``).split(/[^0-9A-Za-z]+/).filter(Boolean).map(deptCodeKey))];
 }
 // Clé de jointure d'un code (simple ou groupe) : indépendante du séparateur et de l'ordre (« 92-75 » = « 75/92 »)
-function groupKey(code){return groupMembers(code).sort().join(`/`);}
+function groupKey(code){return groupMembers(code).sort((a,b)=>a.localeCompare(b)).join(`/`);}
 // Cellule « remplie » : case cochée, nombre (≠ 0 pour une catégorie simple), texte non vide, liste non vide
 function cellFilled(v,valued){
   if(v===null||v===undefined)return false;
