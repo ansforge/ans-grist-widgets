@@ -13,6 +13,7 @@ URL : `https://ansforge.github.io/ans-grist-widgets/carte-france/` — accès re
 * Ajout d'un compteur pour chaque catégorie de la légende
 * Ajout d'un contour renforcé à la sélection d'une région/d'un département
 * Gestion des catégories avec échelles de valeurs
+* Regroupements de départements (une ligne `75/92/93/94` colore tous les départements du groupe)
 
 ---
 
@@ -20,11 +21,24 @@ URL : `https://ansforge.github.io/ans-grist-widgets/carte-france/` — accès re
 
 | Colonne | Type Grist | Description |
 |---------|-----------|-------------|
-| `code_dept` | Text | Code INSEE du département (ex: `01`, `75`, `971`) |
+| `code_dept` | Text | Code INSEE du département (ex: `01`, `75`, `971`), ou liste de codes pour un regroupement (ex: `75/92/93/94`) |
 | `nom_dept` | Text | Nom complet (ex: `Ain`, `Paris`) |
 | `code_region` | Text | Code INSEE de la région (ex: `84`) |
 | `nom_region` | Text | Nom de la région (ex: `Auvergne-Rhône-Alpes`) |
 | `visible` | Bool | `true` = couleur normale · `false` = département grisé |
+
+**Regroupements de départements :** une ligne peut représenter plusieurs départements. Son `code_dept` contient alors
+leurs codes, séparés par n'importe quel caractère autre qu'une lettre ou un chiffre (`75/92/93/94`, `2A-2B`, `971 972`).
+La ligne s'utilise comme un département : ses catégories, valeurs et visibilité s'appliquent à **chacun** des départements
+du groupe sur la carte, la liste du widget affiche une seule ligne pour le groupe, et l'infobulle d'un département indique
+son regroupement.
+
+* **Format en lignes** (table 3) : l'affiliation référence la ligne du regroupement, comme pour un département seul.
+* **Format en colonnes** (table 3 bis) : avec une colonne département de type texte, le code est rapproché quel que soit
+  le séparateur ou l'ordre (`94-93/75 92` désigne le même groupe que `75/92/93/94`).
+* Un département ne doit figurer que dans une seule ligne. S'il apparaît dans plusieurs (seul et dans un groupe, ou dans
+  deux groupes), la carte retient la **première** ligne de la table (avertissement dans la console du navigateur).
+* Les compteurs de la légende comptent les lignes de la table : un regroupement compte pour un.
 
 > Importer les 101 lignes depuis le CSV fourni ([`carte-france/departements.csv`](../carte-france/departements.csv)).
 

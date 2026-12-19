@@ -12,6 +12,7 @@ URL : `https://ansforge.github.io/ans-grist-widgets/carte-france/` — accès re
 * Ajout d'un compteur pour chaque catégorie de la légende
 * Ajout d'un contour renforcé à la sélection d'une région/d'un département
 * Gestion des catégories avec échelles de valeurs
+* Regroupements de départements (une ligne `75/92/93/94` colore tous les départements du groupe)
 
 Documentation détaillée (tables Grist, configuration, utilisation) : [docs/carte-france.md](docs/carte-france.md)
 

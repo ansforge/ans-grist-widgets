@@ -149,7 +149,7 @@ function bindActions(actions){
 }
 // Emojis à afficher pour un département (catégories emoji actives auxquelles il appartient)
 function deptEmojis(code){
-  const d=APP.depts[code];if(!d?.visible)return [];
+  const d=deptAt(code);if(!d?.visible)return [];
   return activeEmoCats().filter(c=>d.catIds.includes(c._id)).map(c=>c.emoji);
 }
 
@@ -168,7 +168,7 @@ const SPLIT_GEOJSON={"64A":{"type":"Feature","properties":{"code":"64A","parent"
 const SPLIT_PARENTS=[`64`,`76`];
 
 // Le département "parent" est-il découpé dans la table Grist ? (présence de 64A/64B…)
-function isSplit(parent){return !!(APP.depts[`${parent}A`]||APP.depts[`${parent}B`]);}
+function isSplit(parent){return !!(deptAt(`${parent}A`)||deptAt(`${parent}B`));}
 function splitKey(){return SPLIT_PARENTS.filter(isSplit).join(`,`);}
 // Remplace le contour entier par les deux moitiés quand le département est découpé
 function applySplits(feats){
@@ -178,7 +178,8 @@ function applySplits(feats){
     if(SPLIT_PARENTS.includes(code)&&isSplit(code)){
       for(const half of [`${code}A`,`${code}B`]){
         const h=structuredClone(SPLIT_GEOJSON[half]);
-        h.properties.nom=APP.depts[half]?.nom||half;
+        const d=deptAt(half);
+        h.properties.nom=d?.members.length===1?d.nom:half;   // dans un regroupement : nom du groupe dans l'infobulle
         out.push(h);
       }
     }else out.push(f);
@@ -331,7 +332,9 @@ function showGuide(){document.getElementById('guide-modal').classList.remove('go
 function closeModal(id){document.getElementById(id).classList.add('gone');}
 
 // ── État ──────────────────────────────────────────────────
-const APP={mode:'categorie',uniqueColor:'#e74c3c',cumulColor:'#f39c12',useCumul:true,choroLow:'#ffffb2',choroHigh:'#d7191c',showCodes:false,colNom:null,colCol:null,colEmoji:null,colScale:null,colAct:null,colDcVal:null,colSrc:null,wideCols:[],wideDeptCol:null,cats:[],depts:{},dcRows:{},deptRowId:{}};
+const APP={mode:'categorie',uniqueColor:'#e74c3c',cumulColor:'#f39c12',useCumul:true,choroLow:'#ffffb2',choroHigh:'#d7191c',showCodes:false,colNom:null,colCol:null,colEmoji:null,colScale:null,colAct:null,colDcVal:null,colSrc:null,wideCols:[],wideDeptCol:null,cats:[],depts:{},dcRows:{},deptRowId:{},geoDept:{}};
+// depts   : lignes de la table des départements, par code (« 75 » ou regroupement « 75/92/93/94 »)
+// geoDept : département de la carte (« 92 ») → sa ligne dans depts
 let deptFilter='all';
 let editingCatId=null; // catégorie en cours d'édition
 
@@ -473,7 +476,8 @@ async function loadGeoJSON(){
     const f=structuredClone(feat);
     if(!f.properties)f.properties={};
     f.properties.code=code;
-    f.properties.nom=APP.depts[code]?.nom||code;
+    const d=deptAt(code);
+    f.properties.nom=d?.members.length===1?d.nom:code;
     return f;
   });
 
@@ -482,7 +486,7 @@ async function loadGeoJSON(){
 
 // ── Style ─────────────────────────────────────────────────
 function deptColor(code){
-  const d=APP.depts[code];if(!d)return null;
+  const d=deptAt(code);if(!d)return null;
   if(APP.mode==='unique')return APP.uniqueColor;
   if(APP.mode==='choropleth'){
     const vals=Object.values(APP.depts).map(x=>x.valeur).filter(v=>Number.isFinite(v));
@@ -503,7 +507,7 @@ function deptColor(code){
 
 function getStyle(f){
   const code=String(f.properties?.code||'');
-  const d=APP.depts[code];
+  const d=deptAt(code);
   const vis=d?d.visible:true;
   if(!vis)return{color:'#aaa',weight:0.5,fillColor:'#cccccc',fillOpacity:0.6,opacity:0.6};
   const c=deptColor(code);
@@ -512,13 +516,14 @@ function getStyle(f){
 
 function makeOnEach(){
   return function(feat,layer){
-    const code=String(feat.properties?.code||''),nom=feat.properties?.nom||APP.depts[code]?.nom||code;
+    const code=String(feat.properties?.code||''),nom=feat.properties?.nom||deptAt(code)?.nom||code;
     layer.bindTooltip(String(html`<b>${nom}</b> (${code})`),{sticky:true,opacity:0.9});
     layer.on({
       mouseover(e){
         e.target.setStyle({weight:2,color:'#111'});e.target.bringToFront();
         // Liste en texte brut (échappée ensuite par html`…`)
-        const d=APP.depts[code];
+        const d=deptAt(code);
+        const group=d?.members.length>1?d:null;   // département d'un regroupement : le groupe est indiqué
         const catText=c=>{
           if(!isValCat(c))return (isEmoCat(c)?c.emoji+' ':'')+c.nom;
           const r=deptScaleEntry(d,c);
@@ -529,7 +534,7 @@ function makeOnEach(){
         };
         const cats=d?shownCats().filter(c=>d.catIds.includes(c._id)).map(catText).join(', '):'';
         const tip=document.getElementById('tip');
-        setHtml(tip,html`<b>${nom}</b> (${code})${cats&&html`<br><span style="font-size:10px;color:#666">${cats}</span>`}`);
+        setHtml(tip,html`<b>${nom}</b> (${code})${group&&html`<br><span style="font-size:10px">Regroupement : ${group.nom} (${group.code})</span>`}${cats&&html`<br><span style="font-size:10px;color:#666">${cats}</span>`}`);
         tip.classList.add('show');
       },
       mouseout(e){
@@ -891,10 +896,10 @@ async function highlightRegion(){
   if(!name)return;
   const depts=Object.values(APP.depts).filter(d=>d.nom_region===name);
   // Outre-mer : la région = le département, on entoure son encart
-  for(const d of depts){
-    if(!mLayers[d.code])continue;
-    const layer=L.geoJSON(mLayers[d.code].toGeoJSON(),REGION_STYLE).addTo(mMaps[d.code]);
-    regionLayers.push({map:mMaps[d.code],layer});
+  for(const m of depts.flatMap(d=>d.members)){
+    if(!mLayers[m])continue;
+    const layer=L.geoJSON(mLayers[m].toGeoJSON(),REGION_STYLE).addTo(mMaps[m]);
+    regionLayers.push({map:mMaps[m],layer});
   }
   // Métropole : contour officiel de la région, trouvé par son code puis par son nom
   const rawCode=depts.find(d=>d.code_region)?.code_region;
@@ -928,8 +933,9 @@ function highlightDept(){
   const weight=REGION_STYLE.style.weight/(region?2:1);
   const opts={...REGION_STYLE,style:{...REGION_STYLE.style,weight}};
   const draw=(map,l)=>deptLayers.push({map,layer:L.geoJSON(l.toGeoJSON(),opts).addTo(map)});
-  if(mLayers[d.code])draw(mMaps[d.code],mLayers[d.code]);
-  else if(geoLayer)geoLayer.eachLayer(l=>{if(String(l.feature?.properties?.code||``)===d.code)draw(mainMap,l);});
+  // Regroupement : chacun de ses départements est entouré
+  for(const m of d.members)if(mLayers[m])draw(mMaps[m],mLayers[m]);
+  if(geoLayer)geoLayer.eachLayer(l=>{if(d.members.includes(String(l.feature?.properties?.code||``)))draw(mainMap,l);});
 }
 
 // ── Liste départements ────────────────────────────────────
@@ -967,7 +973,7 @@ function renderDepts(){
     const row=document.createElement('div');
     row.className='dr'+(d.visible?'':' gray');
     const dots=activeCats.map(cat=>deptCatCell(d,cat,ro,roTip));
-    setHtml(row,html`<input type="checkbox" class="dvis" ${d.visible&&'checked'} title="Visible/grisé" aria-label="Visible : ${d.nom}" data-change="toggleVis" data-args="${args(d.code)}" data-arg="checked"><span class="dc">${d.code}</span><span class="dn">${d.nom}</span><div class="dcs">${dots.length?dots:html`<span style="font-size:10px;color:#bbb">—</span>`}</div>`);
+    setHtml(row,html`<input type="checkbox" class="dvis" ${d.visible&&'checked'} title="Visible/grisé" aria-label="Visible : ${d.nom}" data-change="toggleVis" data-args="${args(d.code)}" data-arg="checked"><span class="dc${d.members.length>1&&' grp'}">${d.code}</span><span class="dn">${d.nom}</span><div class="dcs">${dots.length?dots:html`<span style="font-size:10px;color:#bbb">—</span>`}</div>`);
     wrap.appendChild(row);
   }
 }
@@ -1146,6 +1152,13 @@ function deptCodeKey(v){
   const s=String(v??``).trim().toUpperCase();
   return /^\d$/.test(s)?`0${s}`:s;
 }
+// Regroupement de départements : code de la forme « 75/92/93/94 » ou « 01-03 » (tout séparateur non alphanumérique).
+// Renvoie les codes des départements de la carte, normalisés (« 1 » → « 01 ») ; un seul code pour une ligne simple.
+function groupMembers(code){
+  return [...new Set(String(code??``).split(/[^0-9A-Za-z]+/).filter(Boolean).map(deptCodeKey))];
+}
+// Clé de jointure d'un code (simple ou groupe) : indépendante du séparateur et de l'ordre (« 92-75 » = « 75/92 »)
+function groupKey(code){return groupMembers(code).sort((a,b)=>a.localeCompare(b)).join(`/`);}
 // Cellule « remplie » : case cochée, nombre (≠ 0 pour une catégorie simple), texte non vide, liste non vide
 function cellFilled(v,valued){
   if(v===null||v===undefined)return false;
@@ -1196,12 +1209,12 @@ function colNameLookup(colIds,colsMeta){
 // Affectation des départements : une ligne de la table large par département, une colonne par catégorie
 function fillWideDepts(w,deptCol,isRef){
   const byId=new Map(Object.values(APP.depts).map(d=>[d._id,d]));
-  const byCode=new Map(Object.values(APP.depts).map(d=>[deptCodeKey(d.code),d]));
+  const byCode=new Map(Object.values(APP.depts).map(d=>[groupKey(d.code),d]));
   const srcCats=APP.cats.filter(c=>c.srcCol);
   const ids=w.id||[];
   for(let i=0;i<ids.length;i++){
     const dv=w[deptCol][i];
-    const d=isRef?byId.get(dv):byCode.get(deptCodeKey(dv));
+    const d=isRef?byId.get(dv):byCode.get(groupKey(dv));
     if(d)for(const cat of srcCats)setWideCell(d,cat,w[cat.srcCol][i]);
   }
 }
@@ -1246,7 +1259,7 @@ async function tryFetchTable(name){
 function cellOr(table,col,i,dflt){return col?table[col][i]:dflt;}
 // Départements ; false si la table est absente
 function loadDepts(t){
-  APP.depts={};APP.deptRowId={};
+  APP.depts={};APP.deptRowId={};APP.geoDept={};
   if(!t)return false;
   const cols={
     code:findCol(t,'code_dept','code','Code','num_dep'),
@@ -1262,9 +1275,20 @@ function loadDepts(t){
     if(!d)continue;
     APP.depts[d.code]=d;
     APP.deptRowId[d.code]=d._id;
+    mapMembers(d);
   }
   return true;
 }
+// Départements de la carte représentés par la ligne d ; un département déjà représenté garde sa première ligne
+function mapMembers(d){
+  for(const m of d.members){
+    const prev=APP.geoDept[m];
+    if(prev)console.warn(`Département ${m} présent dans « ${prev.code} » et « ${d.code} » : « ${prev.code} » est retenu.`);
+    else APP.geoDept[m]=d;
+  }
+}
+// Ligne de la table des départements qui représente le département code de la carte (seul ou dans un regroupement)
+function deptAt(code){return APP.geoDept[code]||null;}
 // Ligne i de la table des départements ; null sans code
 function deptRecord(t,cols,i){
   const code=String(cellOr(t,cols.code,i,'')||'').trim();
@@ -1272,6 +1296,7 @@ function deptRecord(t,cols,i){
   const rawVis=cellOr(t,cols.vis,i,true);
   return{
     _id:t.id[i],code,
+    members:groupMembers(code),   // départements de la carte (plusieurs pour un regroupement)
     nom:String(cellOr(t,cols.nom,i,code)||code),
     visible:rawVis===true||rawVis===1,
     valeur:cellOr(t,cols.val,i,null)??null,

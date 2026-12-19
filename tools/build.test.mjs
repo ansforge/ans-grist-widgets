@@ -8,6 +8,8 @@ import { minifyWidget, sri, rewriteHtml, actionNames, whitelistedActions, missin
 import { join, resolve } from 'node:path';
 import { scriptsOf } from './check-html.mjs';
 
+const byText = (a, b) => a.localeCompare(b);
+
 test('minification : les noms globaux restent appelables (gestionnaires inline)', async () => {
   const code = `'use strict';
     const APP = { mode: 'categorie' };
@@ -48,13 +50,13 @@ test('réécriture de index.html : balise remplacée une seule fois', () => {
 test('actions déclarées par la page et les gabarits', () => {
   const names = actionNames(`<button data-click="setMode" data-args='["unique"]'></button><input data-keydown="addCat">`,
     'html`<div data-change="toggleCat" data-args="${args(c)}"></div>`');
-  assert.deepEqual(names.sort(), ['addCat', 'setMode', 'toggleCat']);
+  assert.deepEqual(names.sort(byText), ['addCat', 'setMode', 'toggleCat']);
 });
 
 test('liste blanche ACTIONS lue dans le code (source et minifié)', async () => {
   const code = 'function a(){} function b(){} const ACTIONS={a, b, "c-d": a}; const AUTRE={x:1};';
-  assert.deepEqual([...whitelistedActions(code)].sort(), ['a', 'b', 'c-d']);
-  assert.deepEqual([...whitelistedActions(await minifyWidget(code))].sort(), ['a', 'b', 'c-d']);
+  assert.deepEqual([...whitelistedActions(code)].sort(byText), ['a', 'b', 'c-d']);
+  assert.deepEqual([...whitelistedActions(await minifyWidget(code))].sort(byText), ['a', 'b', 'c-d']);
 });
 test('check-html : un .js est contrôlé en entier, un .html par ses scripts inline', () => {
   assert.deepEqual(scriptsOf('a.js', 'x()'), [{ code: 'x()', lineOffset: 0 }]);
