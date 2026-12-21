@@ -836,13 +836,14 @@ async function saveCatEdit(catId){
   // Format en colonnes : colonne source de la catégorie
   const srcSel=document.getElementById('edit-src');
   if(srcSel)catField(updates,actions,APP.colSrc,'colonne',srcSel.value);
-  // Devenue catégorie à valeurs alors qu'elle est cochée : elle doit s'afficher seule
-  if(scaleText&&APP.cats.find(c=>c._id===catId)?.active)actions.push(...exclusivityActions(catId,true));
   actions.push(['UpdateRecord',CFG.cats,catId,updates]);
   try{await grist.docApi.applyUserActions(actions);}
   catch(e){console.warn('saveCatEdit:',e.message);catMsg(`Enregistrement impossible : ${e.message}`);return;}
   editingCatId=null;
   await fetchAllTables();
+  // Devenue catégorie à valeurs alors qu'elle est cochée : elle s'affiche seule (sélection de l'affichage,
+  // la sélection par défaut de la table n'est pas modifiée)
+  if(scaleText&&APP.cats.find(c=>c._id===catId)?.active)toggleCat(catId,true);
   checkSavedScale(catId,scaleText);
 }
 // Valeur d'un champ de la catégorie : écrite dans sa colonne si elle existe (même vide),
@@ -1052,21 +1053,29 @@ async function bulkVis(val){
 }
 
 // ── Interactions → Grist ──────────────────────────────────
-// Décoche les catégories incompatibles avec la catégorie qu'on coche :
-// une catégorie à valeurs s'affiche seule, et cocher une autre catégorie retire la catégorie à valeurs
-function exclusivityActions(catId,isVal){
-  const colA=APP.colAct||'active';
-  return APP.cats
-    .filter(c=>c._id!==catId&&c.active&&(isVal||isValCat(c)))
-    .map(c=>['UpdateRecord',CFG.cats,c._id,{[colA]:false}]);
+// ── Catégories affichées ──────────────────────────────────
+// La colonne active/selectionnee de la table des catégories est la sélection PAR DÉFAUT, à l'ouverture de la carte.
+// Cocher ou décocher une catégorie dans le widget ne change que l'affichage de l'utilisateur, quel que soit son rôle,
+// et n'écrit rien dans Grist ; la sélection par défaut se modifie dans la table.
+// selection : catId → coché, choisi par l'utilisateur (null tant qu'il n'a rien changé : sélection par défaut).
+// Conservée à chaque relecture de la table, jusqu'au rechargement du widget.
+let selection=null;
+function applySelection(){
+  if(!selection)return;
+  for(const c of APP.cats)if(selection.has(c._id))c.active=selection.get(c._id);   // nouvelle catégorie : défaut
 }
-async function toggleCat(catId,val){
+// Coche ou décoche une catégorie dans la sélection de l'utilisateur.
+// Une catégorie à valeurs s'affiche seule, et cocher une autre catégorie retire la catégorie à valeurs.
+function selectCat(catId,val){
   const cat=APP.cats.find(c=>c._id===catId);
-  const actions=[['UpdateRecord',CFG.cats,catId,{[APP.colAct||'active']:val}]];
-  if(val&&cat)actions.push(...exclusivityActions(catId,isValCat(cat)));
-  try{await grist.docApi.applyUserActions(actions);}
-  catch(e){console.warn('toggleCat:',e.message);}
-  await fetchAllTables();
+  selection=new Map(APP.cats.map(c=>[c._id,c.active]));
+  selection.set(catId,val);
+  if(val&&cat)for(const c of APP.cats)if(c._id!==catId&&(isValCat(cat)||isValCat(c)))selection.set(c._id,false);
+  applySelection();
+}
+function toggleCat(catId,val){
+  selectCat(catId,val);
+  renderCats();renderDepts();refresh();
 }
 // Valeur d'un département pour une catégorie à valeurs ('' = retirer le département de la catégorie)
 async function setDeptValue(code,catId,value){
@@ -1360,6 +1369,7 @@ function loadCats(t){
   if(!t)return false;
   const ids=t.id||[];
   for(let i=0;i<ids.length;i++)APP.cats.push(catRecord(t,cols,i));
+  applySelection();
   return true;
 }
 // Ligne i de la table des catégories
