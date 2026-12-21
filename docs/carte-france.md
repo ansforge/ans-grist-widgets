@@ -50,7 +50,7 @@ son regroupement.
 |---------|-----------|-------------|
 | `nom` | Text | Nom de la catégorie (ex: `Élevage bovin`) |
 | `couleur` | Text | Couleur : nom FR (`rouge`, `bleu`…) ou HEX (`#e74c3c`) |
-| `selectionnee` | Bool | `true` = catégorie active sur la carte |
+| `selectionnee` | Bool | `true` = catégorie cochée par défaut à l'ouverture de la carte (chaque utilisateur peut ensuite cocher d'autres catégories dans le widget, sans modifier cette colonne) |
 | `emoji` | Text | Optionnel. Si renseigné (ex : `🐄`), la catégorie ne colore pas le fond de carte : son emoji est affiché sous le numéro du département (si l'échelle le permet). Plusieurs catégories emoji sont séparées par un espace. |
 | `colonne` | Text | Uniquement pour le **format en colonnes** (voir Table 3 bis) : nom de la colonne de la table dédiée qui porte cette catégorie (identifiant Grist ou libellé, accents/espaces/casse ignorés). Modifiable via ✏️ → Colonne source ; créée automatiquement au premier choix si elle n'existe pas. |
 | `valeurs` | Text | Optionnel. Si renseigné, la catégorie est une **catégorie à valeurs** : chaque département prend la couleur de sa valeur. Une entrée par valeur, séparées par `;` ou un retour à la ligne : `valeur=couleur libellé` (libellé optionnel, couleur en nom FR ou HEX). Ex : `1=#ffffb2 Faible; 2=#fecc5c; 3=orange Moyen; 4=#f03b20; 5=#bd0026 Fort`. Une catégorie à valeurs active s'affiche **seule** (les autres catégories sont décochées). Prioritaire sur `emoji` si les deux sont renseignés. |
@@ -120,8 +120,14 @@ Dans ce format, le widget est en **lecture seule** pour les affiliations (pastil
 ## Workflow d'utilisation
 
 ### Afficher une catégorie
-→ Dans la table `Categories`, cocher `selectionnee = true` sur une ou plusieurs lignes  
-→ La carte se met à jour automatiquement
+→ Cocher la catégorie dans la liste du widget : la carte se met à jour  
+→ Ce choix ne concerne que votre affichage, quel que soit votre rôle (propriétaire, éditeur, lecteur) : il n'est pas
+enregistré dans Grist et dure jusqu'au rechargement du widget
+
+### Choisir les catégories affichées par défaut
+→ Dans la table `Categories`, cocher `selectionnee = true` sur une ou plusieurs lignes (propriétaire ou éditeur)  
+→ Ce sont les catégories cochées à l'ouverture de la carte, pour tous les utilisateurs. Cocher ou décocher une catégorie
+dans le widget ne modifie pas cette sélection par défaut.
 
 ### Griser des départements
 → Dans la table `Departements`, mettre `visible = false`  
